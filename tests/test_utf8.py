@@ -25,8 +25,8 @@ class TextCodecTests(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_real_infoline_utf8_bodies_without_modifying_archive(self):
-        packet = ROOT / "INFOLINE.qwk"
+    def test_real_bbs_utf8_bodies_without_modifying_archive(self):
+        packet = ROOT / "bbs.qwk"
         before = hashlib.sha256(packet.read_bytes()).digest()
         with zipfile.ZipFile(packet) as archive:
             data = archive.read("messages.dat")

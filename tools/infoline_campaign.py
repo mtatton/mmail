@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in, reproducible real INFOLINE campaign. Originals are read-only inputs."""
+"""Opt-in, reproducible real bbs campaign. Originals are read-only inputs."""
 from __future__ import annotations
 import argparse
 from collections import Counter
@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 from tools.diagnostics import source_identity
 
-DEFAULT_OUT = ROOT / 'build/validation/infoline-campaign'
+DEFAULT_OUT = ROOT / 'build/validation/bbs-campaign'
 SENTENCE = 'Příliš žluťoulinkatý kůň úpěl ďábelské ódy.'
 REP_SUBJECT = 'Re: UTF-8 FidoNet - thank You for it'
 HOME, END, DOWN, UP = b'\x1bOH', b'\x1bOF', b'\x1bOB', b'\x1bOA'
@@ -112,7 +112,7 @@ def cells(text, limit):
 
 def inventory(out=DEFAULT_OUT):
     counts = Counter(); entries = []; malformed = []; malformed_headers=[]; indexes = []; conference_names = {}
-    with zipfile.ZipFile(ROOT / 'INFOLINE.qwk') as archive:
+    with zipfile.ZipFile(ROOT / 'bbs.qwk') as archive:
         assert archive.testzip() is None
         names = {n.lower():n for n in archive.namelist()}
         control = archive.read(names['control.dat']).decode('cp437').splitlines()
@@ -152,13 +152,13 @@ def inventory(out=DEFAULT_OUT):
                     invalid.append(dict(entry=at//5,pointer=pointer))
             indexes.append(dict(member=name,entries=len(raw)//5,pointers='header offsets',invalid=invalid,
                                 reader_note='Reader expects body offsets (+128); its first 120.ndx pointer triggers DAT fallback.'))
-    rep = archive_records(ROOT/'infoline.rep'); assert len(rep) == 1
+    rep = archive_records(ROOT/'bbs.rep'); assert len(rep) == 1
     reply = message_text(rep[0]); assert rep[0]['conference'] == 161
     qwk_decode(rep[0]['body']).decode('utf-8')
     assert reply['subject'] == REP_SUBJECT
     assert b'\x01CHRS: UTF-8 4' in rep[0]['body']
     result = dict(source_id=source_identity(),inputs={n:dict(bytes=(ROOT/n).stat().st_size,sha256=sha(ROOT/n))
-                  for n in ('INFOLINE.qwk','infoline.rep')}, total_messages=len(entries),
+                  for n in ('bbs.qwk','bbs.rep')}, total_messages=len(entries),
                   conferences=conference_names, counts=dict(counts), records=entries,
                   indexes=indexes, malformed_utf8=malformed, malformed_utf8_headers=malformed_headers,reply=reply,
                   utf8_messages=counts[161], valid_utf8=counts[161]-len(malformed))
@@ -172,9 +172,9 @@ def prepare_fixture(path, *, enabled=True, indexed=False, include_reply=True, wi
     # Remove generated artifacts only inside this dedicated fixture.
     for old in (path/'up').glob('*.rep'): old.unlink()
     for old in (path/'down').glob('*.red'): old.unlink()
-    packet = path/'down/testbbs.qwk' if windows else path/'down/infoline.qwk'
-    shutil.copyfile(ROOT/'INFOLINE.qwk',packet)
-    if include_reply: shutil.copyfile(ROOT/'infoline.rep',path/'up/infoline.rep')
+    packet = path/'down/testbbs.qwk' if windows else path/'down/bbs.qwk'
+    shutil.copyfile(ROOT/'bbs.qwk',packet)
+    if include_reply: shutil.copyfile(ROOT/'bbs.rep',path/'up/bbs.rep')
     if editor is None:
         editor = ('D:/dev/mmail-0.51-utf8/build/windows/winconsole-smoke.exe --editor' if windows else
                   'vim -Nu NONE -n -i NONE -es --cmd "set encoding=utf-8 fileencodings=utf-8" '
@@ -182,7 +182,7 @@ def prepare_fixture(path, *, enabled=True, indexed=False, include_reply=True, wi
     configuration = ('Version: 0.51\nUseColors: Yes\nClockMode: Off\nAreaMode: All\nLetterMode: All\n'
                      'LetterSort: Number\nAreaSort: Packet\nMouse: No\nUseTaglines: No\nAutoSaveReplies: Yes\n'
                      'QuoteWrapCols: 78\nCharset: Latin-1\n'
-                     f'IgnoreNDX: {"No" if indexed else "Yes"}\nUtf8Conferences: {"INFOLINE/161" if enabled else ""}\n'
+                     f'IgnoreNDX: {"No" if indexed else "Yes"}\nUtf8Conferences: {"bbs/161" if enabled else ""}\n'
                      f'editor: {editor}\nUtf8Editor: {editor}\n')
     if windows:
         configuration += 'zipUncompressCommand: "C:\\Program Files\\7-Zip\\7z.exe" e -y\n'
@@ -193,7 +193,7 @@ def prepare_fixture(path, *, enabled=True, indexed=False, include_reply=True, wi
 
 def prepare_windows(out):
     info = json.loads((out/'inventory.json').read_text())
-    base = ROOT/'build/windows/infoline-campaign'; base.mkdir(exist_ok=True)
+    base = ROOT/'build/windows/bbs-campaign'; base.mkdir(exist_ok=True)
     cases = [('traversal',100,25),('indexed',100,25),('startup-toggle',100,25),('soak',100,25),
              ('reply-edit',100,25),('reply-compose',100,25),('reply-legacy',100,25),
              ('reload',100,25)]
@@ -221,9 +221,9 @@ def prepare_windows(out):
         fixture=item['fixture'].replace('/','\\')
         source_case={'reload-edited':'reply-edit','reload-composed':'reply-compose','reload-legacy':'reply-legacy'}.get(item['case'])
         if source_case:
-            source=f'build\\windows\\infoline-campaign\\{source_case}-100x25\\up\\infoline.rep'
-            command+=f'copy /y "{source}" "{fixture}\\up\\infoline.rep" > nul\r\n'
-        command+=f'build\\windows\\winconsole-smoke.exe "%CD%\\mm.exe" "%CD%\\{fixture}" --infoline\r\n'
+            source=f'build\\windows\\bbs-campaign\\{source_case}-100x25\\up\\bbs.rep'
+            command+=f'copy /y "{source}" "{fixture}\\up\\bbs.rep" > nul\r\n'
+        command+=f'build\\windows\\winconsole-smoke.exe "%CD%\\mm.exe" "%CD%\\{fixture}" --bbs\r\n'
         command+='if errorlevel 1 set "CAMPAIGN_FAILED=1"\r\n'
     command+='exit /b %CAMPAIGN_FAILED%\r\n'
     (base/'run.cmd').write_bytes(command.encode('utf-8'))
@@ -297,11 +297,11 @@ def linux_session_class():
         def __init__(self,campaign,path,enabled=True,indexed=False,include_reply=True,editor=None,reply_source=None):
             self.c=campaign; self.fixture=path; self.serial=0; self.sanitizer_found=False
             packet=prepare_fixture(path,enabled=enabled,indexed=indexed,include_reply=include_reply,editor=editor)
-            if reply_source:shutil.copyfile(reply_source,path/'up/infoline.rep')
+            if reply_source:shutil.copyfile(reply_source,path/'up/bbs.rep')
             self.raw=(path/'transcript.pty').open('wb')
             self.original_config=sha(path/'.mmailrc'); self.original_packet=sha(packet)
             self.original_payload=payload_hashes(packet)
-            self.original_rep=sha(path/'up/infoline.rep') if include_reply else None
+            self.original_rep=sha(path/'up/bbs.rep') if include_reply else None
             self.mutable=False
             super().__init__(campaign.binary,path,packet)
             self.read(.4)
@@ -384,10 +384,10 @@ def linux_session_class():
             self.c.expect(code==0,'normal-exit',f'code={code}',self)
             self.c.expect(self.attributes()==self.initial_attributes,'terminal-restored-on-exit',session=self)
             self.c.expect(sha(self.fixture/'.mmailrc')==self.original_config,'configuration-unchanged',session=self)
-            packet=self.fixture/'down/infoline.qwk'
+            packet=self.fixture/'down/bbs.qwk'
             self.c.expect(payload_hashes(packet)==self.original_payload,'copied-message-payloads-unchanged',session=self)
             if self.original_rep and not self.mutable:
-                self.c.expect(sha(self.fixture/'up/infoline.rep')==self.original_rep,'read-only-rep-unchanged',session=self)
+                self.c.expect(sha(self.fixture/'up/bbs.rep')==self.original_rep,'read-only-rep-unchanged',session=self)
             self.c.expect(not self.sanitizer_found,'no-sanitizer-errors',session=self)
             self.close()
 
@@ -451,7 +451,7 @@ def run_linux(out,binary,only=None,platform='linux'):
                 result=subprocess.run(command,cwd=ROOT,capture_output=True)
                 (c.out/'codec-build.log').write_bytes(result.stdout+result.stderr)
                 assert result.returncode==0,result.stderr
-                for archive in ('INFOLINE.qwk','infoline.rep'):
+                for archive in ('bbs.qwk','bbs.rep'):
                     for record in archive_records(ROOT/archive):
                         if record['conference']!=161:continue
                         decoded=subprocess.run([str(codec),'decode'],input=record['body'],capture_output=True)
@@ -578,7 +578,7 @@ def run_linux(out,binary,only=None,platform='linux'):
                 t=c.open();t.mutable=True
                 t.area('reply' if name=='reply-edit' else 161);t.message(1 if name=='reply-edit' else 103)
                 active=t.attributes()
-                packet=t.fixture/'up/infoline.rep';before=sha(packet)
+                packet=t.fixture/'up/bbs.rep';before=sha(packet)
                 t.send(b'e' if name=='reply-edit' else b'r')
                 for _ in range(12):
                     if sha(packet)!=before:break
@@ -588,7 +588,7 @@ def run_linux(out,binary,only=None,platform='linux'):
                     else:t.read(.3)
                 t.require('Subj:')
                 c.expect(t.attributes()==active,'editor-terminal-restored',session=t)
-                packet=t.fixture/'up/infoline.rep'
+                packet=t.fixture/'up/bbs.rep'
                 summary=validate_rep(packet,sentence=True,tear='--- MultiMail/Linux v0.51.1 UTF-8' if name=='reply-compose' else None)
                 c.expect(True,'saved-reply-valid',summary)
                 t.snapshot('after-editor');t.finish()
@@ -602,7 +602,7 @@ def run_linux(out,binary,only=None,platform='linux'):
                 script.write_text("import pathlib,sys\np=pathlib.Path(sys.argv[-1])\np.write_bytes(p.read_bytes()+b'\\nLegacy caf\\xe9\\n')\n")
                 t=c.open(editor=f'{sys.executable} {script}');t.mutable=True
                 t.area(101);t.message();t.send(b'r');t.send(b'\r');t.send(b'\r',.6)
-                summary=validate_rep(t.fixture/'up/infoline.rep',legacy=True,tear='--- MultiMail/Linux v0.51.1 UTF-8')
+                summary=validate_rep(t.fixture/'up/bbs.rep',legacy=True,tear='--- MultiMail/Linux v0.51.1 UTF-8')
                 c.expect(True,'legacy-reply-valid',summary)
             elif name=='reply-reload':
                 for iteration in range(10):
@@ -625,7 +625,7 @@ def report(out):
                  linux={},windows=[],limitations=['Malformed incoming UTF-8 is an input finding, not automatically a renderer defect.',
                     'Console cells and attributes are tested; physical font coverage and complex shaping are not pixel-tested.',
                     'LeakSanitizer is disabled under sandbox ptrace; AddressSanitizer and UndefinedBehaviorSanitizer remain enabled.',
-                    'Read tracking may update INFOLINE.RED in disposable QWK copies; all other members must remain unchanged.'])
+                    'Read tracking may update bbs.RED in disposable QWK copies; all other members must remain unchanged.'])
     for platform in ('linux','linux-sanitized'):
         path=out/platform/'results.json'
         if path.exists():
@@ -655,10 +655,10 @@ def report(out):
                       passed=text.count('PASS:'),failed=text.count('FAIL:'),
                       completed='Native Windows console acceptance checks completed' in text,
                       log=str(log.relative_to(ROOT)),failures=[line for line in text.splitlines() if line.startswith('FAIL:')])
-            item['message_payloads_unchanged']=payload_hashes(fixture/'down/testbbs.qwk')==payload_hashes(ROOT/'INFOLINE.qwk')
+            item['message_payloads_unchanged']=payload_hashes(fixture/'down/testbbs.qwk')==payload_hashes(ROOT/'bbs.qwk')
             if case['case'] in ('reply-edit','reply-compose','reply-legacy'):
                 try:
-                    item['reply_validation']=validate_rep(fixture/'up/infoline.rep',sentence=case['case']!='reply-legacy',
+                    item['reply_validation']=validate_rep(fixture/'up/bbs.rep',sentence=case['case']!='reply-legacy',
                         legacy=case['case']=='reply-legacy',tear='--- MultiMail/Win v0.51.1 UTF-8' if case['case']!='reply-edit' else None)
                 except Exception:item['reply_validation_error']=traceback.format_exc()
             results['windows'].append(item)
@@ -679,7 +679,7 @@ def report(out):
                              utf8_messages_rendered_per_platform=116,terminal_widths=[60,80,100,120],terminal_heights=[25,40],
                              endurance_switches_per_platform=1000,linux_sanitizer_endurance_switches=1000)
     write_json(out/'report.json',results)
-    lines=['# INFOLINE real-packet campaign','',f"Source: `{results['source_id']}`",'',
+    lines=['# bbs real-packet campaign','',f"Source: `{results['source_id']}`",'',
            f"Input archives unchanged: **{results['original_archives_unchanged']}**. Application source unchanged: **{results['application_source_unchanged']}**.",
            '',f"Inventory: {info['total_messages']:,} messages; {info['utf8_messages']} in conference 161 ({info['valid_utf8']} valid UTF-8, {len(info['malformed_utf8'])} malformed); one existing reply.",'',
            '| Platform/case | Checks | Failures |','| --- | ---: | ---: |']

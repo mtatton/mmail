@@ -1,7 +1,7 @@
 """Fast checks for the campaign oracle; the real campaign is explicitly opt-in."""
 import os
 import unittest
-from tools.infoline_campaign import records, qwk_decode, cells, inventory, run_linux, DEFAULT_OUT, ROOT
+from tools.bbs_campaign import records, qwk_decode, cells, inventory, run_linux, DEFAULT_OUT, ROOT
 
 
 class CampaignOracleTests(unittest.TestCase):
@@ -30,8 +30,8 @@ class CampaignOracleTests(unittest.TestCase):
         self.assertEqual(cells('A界ý',3),'A界')
 
 
-@unittest.skipUnless(os.environ.get('MM_INFOLINE_EXTENSIVE')=='1','opt-in real-packet campaign')
-class InfolineExtendedTests(unittest.TestCase):
+@unittest.skipUnless(os.environ.get('MM_bbs_EXTENSIVE')=='1','opt-in real-packet campaign')
+class bbsExtendedTests(unittest.TestCase):
     def test_extended_linux_campaign(self):
         inventory(DEFAULT_OUT)
         result=run_linux(DEFAULT_OUT,ROOT/'mm')

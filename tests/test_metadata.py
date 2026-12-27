@@ -177,10 +177,10 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(drafts[0], drafts[1])
 
     def test_real_packet_quoted_example_and_reply_hidden_chrs(self):
-        from tools.infoline_campaign import archive_records, message_text
+        from tools.bbs_campaign import archive_records, message_text
         original = {n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest()
-                    for n in ('INFOLINE.qwk', 'infoline.rep')}
-        record = next(r for r in archive_records(ROOT/'INFOLINE.qwk')
+                    for n in ('bbs.qwk', 'bbs.rep')}
+        record = next(r for r in archive_records(ROOT/'bbs.qwk')
                       if r['conference']==161 and r['number']==117)
         text = message_text(record)['body']
         t = self.start(body=text)
@@ -192,7 +192,7 @@ class MetadataTests(unittest.TestCase):
                              'MP> @TID: Mystic BBS 1.12 A47', 'MP> @TZUTC: 0200', 'MP> @CHRS: UTF-8 4'):
                     self.assertIn(line, t.screen())
         t.close()
-        reply = message_text(archive_records(ROOT/'infoline.rep')[0])['body']
+        reply = message_text(archive_records(ROOT/'bbs.rep')[0])['body']
         t = self.start(body=reply)
         self.assertFalse(any(line.startswith('@CHRS: UTF-8 4') for line in t.screen().splitlines()))
         t.send(b'x', .08); self.assertIn('@CHRS: UTF-8 4', t.screen())
@@ -200,7 +200,7 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(original, {n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in original})
 
     def test_actual_qwk_and_reply_collection(self):
-        from tools.infoline_campaign import prepare_fixture
+        from tools.bbs_campaign import prepare_fixture
         packet = prepare_fixture(self.root)
         t = Terminal(BINARY, self.root, packet)
         self.terminals.append(t)
@@ -227,7 +227,7 @@ class MetadataTests(unittest.TestCase):
 
     def test_splitting_reply_excludes_visible_metadata(self):
         from terminal_fixture import record
-        from tools.infoline_campaign import archive_records, message_text
+        from tools.bbs_campaign import archive_records, message_text
         for enabled in (False, True):
             root = self.root / str(enabled)
             packet = fixture(root, enabled)

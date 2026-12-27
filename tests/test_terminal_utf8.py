@@ -276,14 +276,14 @@ class TerminalUtf8Tests(unittest.TestCase):
         self.assertEqual(t.process.wait(timeout=3), 0)
         self.assertTrue(any(p.read_bytes().startswith(b"\xff") for p in self.root.glob("work*/tmp*.txt")))
 
-    def test_real_infoline_reading_preserves_original_archive(self):
-        source = ROOT / "INFOLINE.qwk"
+    def test_real_bbs_reading_preserves_original_archive(self):
+        source = ROOT / "bbs.qwk"
         checksum = hashlib.sha256(source.read_bytes()).digest()
         prepare(self.root)
-        packet = self.root / "down" / "infoline.qwk"
+        packet = self.root / "down" / "bbs.qwk"
         shutil.copyfile(source, packet)
         config = self.root / ".mmailrc"
-        config.write_text(config.read_text()+"\nUtf8Conferences: INFOLINE/161\n",encoding="utf-8")
+        config.write_text(config.read_text()+"\nUtf8Conferences: bbs/161\n",encoding="utf-8")
         t = Terminal(ROOT / "mm", self.root, packet)
         self.addCleanup(t.close)
         t.read(1.5)
@@ -293,7 +293,7 @@ class TerminalUtf8Tests(unittest.TestCase):
         unicode_frame = t.screen().splitlines()[1:]
         legacy_root = self.root / "fresh-legacy"
         legacy_packet = prepare(legacy_root)
-        legacy_packet = legacy_root / "down" / "infoline.qwk"
+        legacy_packet = legacy_root / "down" / "bbs.qwk"
         shutil.copyfile(source, legacy_packet)
         legacy = Terminal(ROOT / "mm", legacy_root, legacy_packet)
         self.addCleanup(legacy.close); legacy.read(1.5)

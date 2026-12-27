@@ -12,7 +12,7 @@ from terminal_driver import Terminal
 from terminal_fixture import SENTENCE, prepare, record
 
 ROOT = Path(__file__).resolve().parents[1]
-REAL = ROOT / "INFOLINE.010.qwk"
+REAL = ROOT / "bbs.010.qwk"
 REAL_SUBJECT = SENTENCE[:-1]  # The actual packet has no final period.
 HOME, END = b"\x1bOH", b"\x1bOF"
 
@@ -35,10 +35,10 @@ class SubjectOverviewTests(unittest.TestCase):
             with zipfile.ZipFile(packet,"w") as archive:
                 for name,data in content.items(): archive.writestr(name,data)
         if real:
-            packet = root / "down" / "infoline.010.qwk"
+            packet = root / "down" / "bbs.010.qwk"
             shutil.copyfile(REAL,packet)
             config = root / ".mmailrc"
-            config.write_text(config.read_text()+f"\nUtf8Conferences: {'INFOLINE/161' if enabled else ''}\n")
+            config.write_text(config.read_text()+f"\nUtf8Conferences: {'bbs/161' if enabled else ''}\n")
         t = Terminal(ROOT / "mm",root,packet)
         self.addCleanup(t.close)
         t.read(.6)

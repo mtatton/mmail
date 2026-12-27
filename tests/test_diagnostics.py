@@ -133,7 +133,7 @@ class DiagnosticsTests(unittest.TestCase):
     def test_manual_display_issue_preserves_exact_utf8_evidence(self):
         self.log.write_text("Expected: Příliš žluťoulinkatý\nObserved: Příliš žluťoulinkat�\n")
         finding = dict(category="display",severity="error",rule="qwke-first-overview",summary="Full subject missing before reader visit",
-                       source_path="INFOLINE.010.qwk",line=None,column_no=None,evidence=self.log.read_text())
+                       source_path="bbs.010.qwk",line=None,column_no=None,evidence=self.log.read_text())
         self.ingest(findings=[finding],work_step="qwk_header_refresh")
         self.assertIn("Příliš žluťoulinkatý",self.rows("occurrences")[0]["evidence"])
         self.assertEqual(self.rows("issues")[0]["work_step_id"],"qwk_header_refresh")

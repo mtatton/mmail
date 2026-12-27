@@ -5,7 +5,7 @@ static std::wstring ansiGlyph(const std::string &hex)
 {
     std::string bytes;
     for(size_t i=0;i+1<hex.size();i+=2)bytes+=char(strtoul(hex.substr(i,2).c_str(),0,16));
-    return infolineUtf8(bytes);
+    return bbsUtf8(bytes);
 }
 
 static void ansiCells(const wchar_t *root,int number,int firstRow)

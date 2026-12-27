@@ -9,7 +9,7 @@ Generated message tearlines include the build's UTF-8 label, for example
 also appears in legacy replies; the conference setting still determines the
 message encoding and whether a `CHRS: UTF-8 4` control line is written.
 
-Build this version with wide curses, then open `INFOLINE.qwk`, select conference
+Build this version with wide curses, then open `bbs.qwk`, select conference
 161 (`UTF-8`), and press **Ctrl+U**. The key works in the conference list,
 message list, message reader and message ANSI viewer. A message in this mode
 shows `UTF-8` in its header. Press Ctrl+U again to restore its legacy encoding.
@@ -41,10 +41,10 @@ either direction clears and repaints the full screen.
 For an optional startup default, add this to your own configuration:
 
 ```text
-Utf8Conferences: INFOLINE/161
+Utf8Conferences: bbs/161
 ```
 
-Multiple defaults use commas, for example `INFOLINE/161, TESTBBS/42`. IDs are
+Multiple defaults use commas, for example `bbs/161, TESTBBS/42`. IDs are
 case insensitive. The default setting is empty. Ctrl+U can temporarily override
 either an enabled or disabled default. The existing `Charset`, `outCharset`
 and `C` command keep their legacy meanings.
@@ -75,7 +75,7 @@ quoted examples remain part of the quote. Viewing does not change the packet.
 The text reader's Save follows the displayed content; ANSI Save retains its
 existing raw-message behavior.
 
-Only metadata supplied in a packet can be displayed. INFOLINE message 117
+Only metadata supplied in a packet can be displayed. bbs message 117
 contains the four quoted `MP> @...` lines, but its own hidden kludges are absent
 from the supplied QWK. The supplied REP does include a hidden UTF-8 CHRS line.
 
@@ -92,7 +92,7 @@ and terminal cells; an exact-fit final `ý` remains visible. The collection's
 Area column and message flags retain their own space. Widen the terminal or
 open the message to see a subject that needs more room.
 
-`INFOLINE.010.qwk` contains two 42-character subjects ending in `ódy`, with no
+`bbs.010.qwk` contains two 42-character subjects ending in `ódy`, with no
 period. Their 25-byte fallback fields end with an incomplete UTF-8 character;
 the full QWKE extensions are intact. In UTF-8 view, both overview rows now use
 those extensions immediately. The original archive is not changed.
@@ -137,39 +137,39 @@ the other character sets listed in FTS-5003 are not implemented here.
 
 ## Extended real-packet testing
 
-The opt-in INFOLINE campaign uses isolated copies of `INFOLINE.qwk` and
-`infoline.rep`. It inventories every message and index pointer, visits all
+The opt-in bbs campaign uses isolated copies of `bbs.qwk` and
+`bbs.rep`. It inventories every message and index pointer, visits all
 116 UTF-8 messages, pages through multilingual and long messages, tests
 60/80/100/120 columns at 25/40 rows, repeats encoding switches and validates
 actual reply editing, saving and reloading. It records malformed incoming text
-separately from application defects. Reading can update `INFOLINE.RED` in a
+separately from application defects. Reading can update `bbs.RED` in a
 disposable copy; all other packet payloads and both original archives are checked.
 
 ```bash
-python3 tools/infoline_campaign.py inventory
-python3 tools/infoline_campaign.py linux
-python3 tools/infoline_campaign.py prepare-windows
+python3 tools/bbs_campaign.py inventory
+python3 tools/bbs_campaign.py linux
+python3 tools/bbs_campaign.py prepare-windows
 ```
 
 After building the native console helper, run the prepared Windows cases:
 
 ```bat
-build\windows\infoline-campaign\run.cmd
+build\windows\bbs-campaign\run.cmd
 ```
 
-The native helper also supports a `unicode-pages` scenario through `--infoline`.
+The native helper also supports a `unicode-pages` scenario through `--bbs`.
 Results, raw PTY transcripts, console snapshots and generated reply copies are
-under `build/validation/infoline-campaign` and `build/windows/infoline-campaign`.
+under `build/validation/bbs-campaign` and `build/windows/bbs-campaign`.
 Generate the combined JSON and Markdown report with:
 
 ```bash
-python3 tools/infoline_campaign.py report
+python3 tools/bbs_campaign.py report
 ```
 
 For a separately built sanitizer executable, pass `--binary PATH --platform
 linux-sanitized`, with `ASAN_OPTIONS=detect_leaks=0` and
 `UBSAN_OPTIONS=halt_on_error=1`. The regular unit suite skips the long campaign;
-`MM_INFOLINE_EXTENSIVE=1` enables it when explicitly requested. Findings and
+`MM_bbs_EXTENSIVE=1` enables it when explicitly requested. Findings and
 follow-up repair steps are recorded in the existing SQLite databases.
 
 ## Terminal settings
@@ -205,7 +205,7 @@ Python 3.10+ and Vim for the integration tests. From the source directory:
 ```bash
 make -j4
 python3 -m unittest discover -s tests -v
-./mm INFOLINE.qwk
+./mm bbs.qwk
 ```
 
 The default GNU build links `ncursesw`. A legacy narrow build is available with
@@ -250,15 +250,15 @@ chooser, cancellation, aggregate status, focused-message switching and unchanged
 REP bytes. Linux PTY tests also cover scrolling a chooser with 24 destinations,
 duplicate destinations, filters, deletion, read-only areas and session reset.
 Linux PTY tests also exercise Vim, failed saves, recovery after exit, REP reload
-and a copied real INFOLINE packet. The original `INFOLINE.qwk` is hash checked.
+and a copied real bbs packet. The original `bbs.qwk` is hash checked.
 
-The subject tests also hash-check `INFOLINE.010.qwk`, capture first-overview
+The subject tests also hash-check `bbs.010.qwk`, capture first-overview
 cells at 60/80/100/120 columns and compare 20 switch cycles. Set
 `MM_SUBJECT_EVIDENCE=build/validation/subject-screens` when running the Python
 suite to save its cell snapshots and raw PTY transcripts. The native console
 harness accepts `--subjects` (startup UTF-8) and `--subjects-toggle` (Ctrl+U)
 with isolated fixtures containing a copy of the packet as `down/testbbs.qwk`
-and `Utf8Conferences: INFOLINE/161` enabled only for the first case. It writes
+and `Utf8Conferences: bbs/161` enabled only for the first case. It writes
 `console-subjects*.log` and UTF-16LE console snapshots under `build/windows`.
 
 ## SQLite indexes and implementation worklist

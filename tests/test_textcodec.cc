@@ -82,16 +82,16 @@ int main(int argc, char **argv)
         assert(textcodec::valid(lines[i])); assert(textcodec::width(lines[i]) <= 15);
     }
     textcodec::ConferenceModes modes;
-    assert(modes.configure("INFOLINE/161, OTHER/42"));
-    assert(modes.enabled("infoline", 161));
-    assert(!modes.enabled("INFOLINE", 101));
+    assert(modes.configure("bbs/161, OTHER/42"));
+    assert(modes.enabled("bbs", 161));
+    assert(!modes.enabled("bbs", 101));
     assert(!modes.enabled("OTHER", 161));
-    assert(!modes.toggle("INFOLINE", 161));
-    assert(modes.toggle("INFOLINE", 161));
+    assert(!modes.toggle("bbs", 161));
+    assert(modes.toggle("bbs", 161));
     assert(!modes.configure("invalid"));
-    assert(modes.enabled("INFOLINE", 161));
+    assert(modes.enabled("bbs", 161));
     textcodec::ConferenceModes restarted;
-    assert(!restarted.enabled("INFOLINE", 161));
+    assert(!restarted.enabled("bbs", 161));
     assert(restarted.configure(""));
     puts("Text codec, CP437 round trips, malformed UTF-8, widths and conference-session tests passed");
 }

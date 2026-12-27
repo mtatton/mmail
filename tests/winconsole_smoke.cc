@@ -219,7 +219,7 @@ static void subjectChecks(const wchar_t *root, bool toggle)
     check(waitText(L"by subject"),"Message overview has finished opening");
     std::vector<std::wstring> first = subjectRows();
     check(first.size() == 2 && first[0].find(full) != std::wstring::npos && first[1].find(full) != std::wstring::npos,
-          "Both INFOLINE.010 subjects include the final y before either message is opened");
+          "Both bbs.010 subjects include the final y before either message is opened");
     const SHORT widths[] = {60,80,100,120};
     for (int index = 0; index < 4; ++index) {
         SHORT width = widths[index];
@@ -348,7 +348,7 @@ static void replyChecks(const wchar_t *root)
     key(L'q', 'Q'); key(L'q', 'Q'); key(L'q', 'Q'); key(L'q', 'Q'); key(L'q', 'Q');
 }
 
-#include "infoline_console.h"
+#include "bbs_console.h"
 #include "ansi_console.h"
 #include "navigation_console.h"
 #include "reader_keys_console.h"
@@ -440,13 +440,13 @@ int wmain(int argc, wchar_t **argv)
     bool mouseMode = argc == 4 && !wcscmp(argv[3], L"--mouse");
     bool subjectToggle = argc == 4 && !wcscmp(argv[3], L"--subjects-toggle");
     bool subjectMode = subjectToggle || (argc == 4 && !wcscmp(argv[3], L"--subjects"));
-    bool infolineMode = argc == 4 && !wcscmp(argv[3], L"--infoline");
+    bool bbsMode = argc == 4 && !wcscmp(argv[3], L"--bbs");
     bool metadataMode = argc == 4 && !wcscmp(argv[3], L"--metadata");
     bool ansiMode = argc == 4 && !wcscmp(argv[3], L"--ansi");
     bool navigationMode = argc == 4 && !wcscmp(argv[3], L"--navigation");
     bool readerKeysMode = argc == 4 && !wcscmp(argv[3], L"--reader-keys");
     bool navigationReplies = navigationMode && !readFile(std::wstring(argv[2])+L"/up/testbbs.rep").empty();
-    if (infolineMode || metadataMode || ansiMode || navigationMode || readerKeysMode) {
+    if (bbsMode || metadataMode || ansiMode || navigationMode || readerKeysMode) {
         report = _wfopen((std::wstring(argv[2])+L"/report.log").c_str(),L"wb");
         failureDumpName = std::wstring(argv[2])+L"/failure.utf16";
         keyDelay = ansiMode ? 80 : 180;
@@ -472,19 +472,19 @@ int wmain(int argc, wchar_t **argv)
     if (ansiMode) check(resizeConsole(100,false),"Prepare native BBS_ADS console");
     if (navigationMode) check(resizeConsole(120,false),"Prepare native navigation console");
     if (readerKeysMode) check(resizeConsole(120,false),"Prepare native reader-key console");
-    if (infolineMode) infolineConfigure(argv[2]);
+    if (bbsMode) bbsConfigure(argv[2]);
     STARTUPINFOW startup = {}; startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES; startup.wShowWindow = SW_HIDE;
     startup.hStdInput = inputHandle; startup.hStdOutput = startup.hStdError = outputHandle;
     BOOL launched = CreateProcessW(0, &command[0], 0, 0, TRUE, 0, 0, 0, &startup, &child);
     if (!launched) { fprintf(report, "CreateProcess error: %lu\n", GetLastError()); return 1; }
-    check(waitText(infolineMode ? L"Existing replies found" : subjectMode ? L"Infolinka BBS" : (replyMode || navigationReplies) ? L"Existing replies found" : L"UTF8 Test BBS",30000), "Native Windows application opened QWKE fixture");
+    check(waitText(bbsMode ? L"Existing replies found" : subjectMode ? L"Infolinka BBS" : (replyMode || navigationReplies) ? L"Existing replies found" : L"UTF8 Test BBS",30000), "Native Windows application opened QWKE fixture");
     check(ConsoleSettings().title == L"MultiMail 0.51.1-utf8" && screen().find(L"MultiMail 0.51.1-utf8") != std::wstring::npos,
           "Screen border and native console title use MultiMail 0.51.1-utf8");
-    if (infolineMode) {
-        infolineChecks(argv[2]);
+    if (bbsMode) {
+        bbsChecks(argv[2]);
         int result = finish(original);
-        return infolineFailures ? 1 : result;
+        return bbsFailures ? 1 : result;
     }
     if (navigationMode) {
         navigationChecks(argv[2]);

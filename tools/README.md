@@ -208,4 +208,4 @@ Full-application sanitizer findings and stale validation fixtures have their
 own corrective worklist entries. Historical imports retain the original log
 bytes; the incorrectly decoded Windows finding is superseded by its CP852 import.
 The malformed
-fallback in `INFOLINE.010.qwk` is an input finding; its original bytes are kept.
+fallback in `bbs.010.qwk` is an input finding; its original bytes are kept.

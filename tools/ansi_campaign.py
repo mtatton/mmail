@@ -18,7 +18,7 @@ sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from terminal_fixture import prepare
 from terminal_driver import Terminal
 from ansi_cells import capture, effective
-from tools.infoline_campaign import records
+from tools.bbs_campaign import records
 
 OUT = ROOT/'build/validation/ansi-release'
 CASES = (38102, 38106, 38122, 38248, 38298, 41734, 38103)
@@ -29,7 +29,7 @@ COLORS = ('#000000','#aa0000','#00aa00','#aa5500','#0000aa','#aa00aa','#00aaaa',
 def save(path, data): path.write_text(json.dumps(data, indent=2, ensure_ascii=False)+'\n')
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 def ads():
-    with zipfile.ZipFile(ROOT/'INFOLINE.qwk') as z: data=z.read('messages.dat')
+    with zipfile.ZipFile(ROOT/'bbs.qwk') as z: data=z.read('messages.dat')
     return [r for r in records(data) if r['conference']==107]
 
 def decoded(record):
@@ -55,7 +55,7 @@ def inventory():
         entries.append(dict(number=number,subject=r['header'][71:96].decode('cp437').strip(),
                             sha256=digest,commands=dict(commands),bytes=len(body)))
     reference=Path('/home/unu/dev/pyans/ans.py')
-    result=dict(packet_sha256=sha(ROOT/'INFOLINE.qwk'),conference=107,messages=len(ads()),
+    result=dict(packet_sha256=sha(ROOT/'bbs.qwk'),conference=107,messages=len(ads()),
                 ansi_messages=ansi_count,distinct=len(entries),entries=entries,
                 pyans_sha256=sha(reference) if reference.exists() else None)
     save(OUT/'inventory.json',result)
@@ -160,7 +160,7 @@ def svg(path,grid):
     path.write_text('\n'.join(out+['</svg>']))
 
 def linux(binary):
-    original=sha(ROOT/'INFOLINE.qwk');by_number={r['number']:r for r in ads()};checks=0;results=[]
+    original=sha(ROOT/'bbs.qwk');by_number={r['number']:r for r in ads()};checks=0;results=[]
     screenshots=OUT/'screens';screenshots.mkdir(exist_ok=True)
     for number in CASES:
         for width in (60,80,100,120):
@@ -212,7 +212,7 @@ def linux(binary):
                 else:assert 'F4 ANSI:ON' not in screen
                 active=t.attributes();t.send(CTRL_X,.1);t.process.wait(timeout=8)
                 assert t.process.returncode==0 and t.attributes()==t.initial_attributes,(number,width,'terminal')
-                assert sha(ROOT/'INFOLINE.qwk')==original
+                assert sha(ROOT/'bbs.qwk')==original
                 results.append(dict(number=number,width=width,passed=True))
                 print('PASS: BBS_ADS',number,width,flush=True)
             finally:t.close()
