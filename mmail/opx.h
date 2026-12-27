@@ -2,7 +2,7 @@
  * MultiMail offline mail reader
  * OPX
 
- Copyright 1999-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1999-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #ifndef OPX_H
@@ -16,14 +16,14 @@ class opxpack : public pktbase
     ocfgHeader confhead;
     char *bulletins;
 
-    char *pstrget(void *);
+    static char *pstrget(const void *, size_t);
     void readBrdinfoDat();
     void buildIndices();
 
     void getblk(int, long &, long, unsigned char *&, unsigned char *&);
     void endproc(letter_header &);
  public:
-    opxpack();
+    opxpack(mmail *);
     ~opxpack();
     area_header *getNextArea();
     letter_header *getNextLetter();
@@ -55,7 +55,7 @@ class opxreply : public pktreply
     void repFileName();
     const char *repTemplate(bool);
  public:
-    opxreply();
+    opxreply(mmail *, specific_driver *);
     ~opxreply();
     area_header *getNextArea();
     letter_header *getNextLetter();

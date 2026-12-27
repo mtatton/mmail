@@ -62,7 +62,7 @@ baseconfig::~baseconfig()
 bool baseconfig::parseConfig(const char *configFileName)
 {
     FILE *configFile;
-    char buffer[256], *pos, *resName, *resValue;
+    char buffer[8192], *pos, *resName, *resValue;
     int vermajor = 0, verminor = 0;
 
     configFile = fopen(configFileName, "rt");
@@ -156,7 +156,7 @@ void baseconfig::processOneByName(const char *resName, const char *resValue)
 // ==============
 
 const int startUpLen =
- 51
+ 55
 #ifdef USE_SPAWNO
  + 1
 #endif
@@ -178,7 +178,7 @@ const char *resource::rc_names[startUpLen] =
     "AutoSaveReplies", "StripSoftCR", "BeepOnPers", "UseLynxNav",
     "ReOnReplies", "QuoteWrapCols", "MaxLines", "outCharset",
     "UseQPMailHead", "UseQPNewsHead", "UseQPMail", "UseQPNews",
-    "ExpertMode", "IgnoreNDX", "Mouse"
+    "ExpertMode", "IgnoreNDX", "Mouse", "Utf8Conferences", "Utf8Editor", "AnsiGraphics", "AreaSort"
 #ifdef USE_SPAWNO
     , "swapOut"
 #endif
@@ -222,7 +222,7 @@ const char *resource::rc_comments[startUpLen] = {
     0, 0, 0, 0, 0,
  "Default sort for packet list: by Name or Time (most recent first)",
  "Default mode for area list: All, Subscribed, or Active",
- "Default sort for letter list: by Subject, Number, From or To",
+ "Default sort for letter list: Newest, Subject, Number, From or To",
  "Default mode for letter list: All or Unread",
  "Clock in letter window: Off, Time (of day), or Elapsed (since startup)",
  "Console character set: CP437 (IBM PC) or Latin-1 (ISO-8859-1)",
@@ -240,7 +240,11 @@ const char *resource::rc_comments[startUpLen] = {
     0, 0, 0,
  "Suppress help messages (use more of the screen for content)",
  "For QWK only: Generate indexes from MESSAGES.DAT instead of *.NDX",
- "Allow use of the mouse?"
+ "Allow use of the mouse?",
+ "UTF-8 conference defaults: comma-separated BBS-ID/number pairs (empty disables)",
+ "Optional editor command for UTF-8 drafts (empty uses editor)",
+ "Automatically render ANSI graphics in conference messages (F4 toggles for this session)",
+ "Default conference order: Latest (most recent message first) or Packet"
 #ifdef USE_SPAWNO
  , "Attempt to swap MultiMail out of conventional memory when shelling"
 #endif
@@ -258,7 +262,8 @@ const int resource::startUp[startUpLen] =
     PacketSort, AreaMode, LetterSort, LetterMode, ClockMode, Charset,
     UseTaglines, AutoSaveReplies, StripSoftCR, BeepOnPers, UseLynxNav,
     ReOnReplies, QuoteWrapCols, MaxLines, outCharset, UseQPMailHead,
-    UseQPNewsHead, UseQPMail, UseQPNews, ExpertMode, IgnoreNDX, Mouse
+    UseQPNewsHead, UseQPMail, UseQPNews, ExpertMode, IgnoreNDX, Mouse,
+    Utf8Conferences, Utf8Editor, AnsiGraphics, AreaSort
 #ifdef USE_SPAWNO
     , swapOut
 #endif
@@ -267,9 +272,9 @@ const int resource::startUp[startUpLen] =
 const int resource::defInt[] =
 {
     1,  // PacketSort == by time
-    1,  // AreaMode == subscribed
-    0,  // LetterSort == by subject
-    1,  // LetterMode == unread
+    0,  // AreaMode == all
+    LS_NEWEST,  // LetterSort == newest date/time first
+    0,  // LetterMode == all
 #ifdef DOSCHARS
     0,  // Charset == CP437
 #else
@@ -296,11 +301,14 @@ const int resource::defInt[] =
     1,  // UseColors == Yes
     0,  // Transparency == No
     1,  // BackFill == Yes
-    1   // ClockMode == Time
+    1,  // ClockMode == Time
+    1,  // AnsiGraphics == Yes
+    1   // AreaSort == Latest
 };
 
 resource::resource()
 {
+    preserveDrafts = false;
     names = rc_names;
     intro = rc_intro;
     comments = rc_comments;
@@ -323,7 +331,7 @@ resource::resource()
 
     if (parseConfig(configFileName)) {
         newConfig(configFileName);
-        printf("\nWelcome to " MM_NAME " v" MM_VERNUM "!\n\n"
+        printf("\nWelcome to " MM_DISPLAY_NAME "!\n\n"
                "A new or updated " RCNAME " has been written. "
                "If you continue now, " MM_NAME " will\nuse the default "
                "values for any new keywords. (Existing keywords have been "
@@ -357,9 +365,9 @@ resource::~resource()
     mychdir(resourceData[BaseDir]);
     myrmdir(resourceData[WorkDir]);
     myrmdir(resourceData[UpWorkDir]);
-    clearDirectory(resourceData[BaseDir]);
+    if (!preserveDrafts) clearDirectory(resourceData[BaseDir]);
     mychdir(resourceData[TempDir]);
-    myrmdir(resourceData[BaseDir]);
+    if (!preserveDrafts) myrmdir(resourceData[BaseDir]);
     for (int c = 0; c < noOfStrings; c++)
         delete[] resourceData[c];
 }
@@ -387,6 +395,14 @@ bool resource::verifyPaths()
 
 void resource::processOne(int c, const char *resValue)
 {
+    if (startUp[c] == Utf8Conferences) {
+        if (!conferenceModes.configure(resValue)) {
+            pauseError("Invalid Utf8Conferences: use BBS-ID/number pairs separated by commas");
+            return;
+        }
+        set(Utf8Conferences, resValue);
+        return;
+    }
     if (*resValue) {
         c = startUp[c];
         if (c < noOfStrings) {
@@ -403,6 +419,9 @@ void resource::processOne(int c, const char *resValue)
             case PacketSort:
                 x = (r == 'T');
                 break;
+            case AreaSort:
+                x = (r != 'P');
+                break;
             case AreaMode:
                 x = (r == 'S');
                 if (!x) {
@@ -414,7 +433,7 @@ void resource::processOne(int c, const char *resValue)
             case LetterSort:
                 switch (r) {
                 case 'N':
-                    x = 1;
+                    x = !strncasecmp(resValue, "Newest", 6) ? LS_NEWEST : LS_MSGNUM;
                     break;
                 case 'F':
                     x = 2;
@@ -458,7 +477,8 @@ const char *resource::configLineOut(int x)
 {
     static const char *pktopt[] = {"Name", "Time"},
         *areaopt[] = {"All", "Subscribed", "Active"},
-        *lttopt1[] = {"Subject", "Number", "From", "To"},
+        *lttopt1[] = {"Subject", "Number", "From", "To", "Newest"},
+        *areasort[] = {"Packet", "Latest"},
         *lttopt2[] = {"All", "Unread"},
         *clockopt[] = {"Off", "Time", "Elapsed"},
         *charopt[] = {"CP437", "Latin-1"},
@@ -478,7 +498,8 @@ const char *resource::configLineOut(int x)
                ((x == LetterMode) ? lttopt2 :
                ((x == ClockMode) ? clockopt :
                ((x == Charset) ? charopt :
-               stdopt))))))[getInt(x)];
+               ((x == AreaSort) ? areasort :
+               stdopt)))))))[getInt(x)];
 }
 
 const char *resource::get(int ID) const
@@ -578,6 +599,8 @@ void resource::initinit()
     set(CompressCommand, DEFZIP);
 
     set(sigFile, "");
+    set(Utf8Conferences, "");
+    set(Utf8Editor, "");
     set(UserName, "");
     set(InetAddr, "");
     set(QuoteHead, "-=> %f wrote to %t <=-");

@@ -2,20 +2,11 @@
  * MultiMail offline mail reader
  * Packet base class -- common methods
 
- Copyright 1999-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1999-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
-#include "mmail.h"
 #include "compress.h"
 #include "pktbase.h"
-
-specific_driver::~specific_driver()
-{
-}
-
-reply_driver::~reply_driver()
-{
-}
 
 /* Not all these methods are used in all derived classes. The formats I
    think of as "QWK-like" -- QWK, OMEN and OPX -- have the most in common:
@@ -27,8 +18,9 @@ reply_driver::~reply_driver()
 // The packet methods
 // -----------------------------------------------------------------
 
-pktbase::pktbase()
+pktbase::pktbase(mmail *mmA)
 {
+    mm = mmA;
     ID = 0;
     bodyString = 0;
     bulletins = 0;
@@ -215,14 +207,8 @@ letter_body *pktbase::getBody(letter_header &mhead)
 
     delete bodyString;
 
-    bodytype *areaP = body[AreaID];
-    if (areaP) {
-        length = limitmem(areaP[LetterID].msgLength);
-        offset = areaP[LetterID].pointer;
-    } else {
-        length = 0;
-        offset = 0;
-    }
+    length = limitmem(body[AreaID][LetterID].msgLength);
+    offset = body[AreaID][LetterID].pointer;
 
     bool firstblk = true;
 
@@ -373,7 +359,7 @@ void pktbase::fidocheck(letter_header &mhead)
 // Build a list of bulletin files
 void pktbase::listBulletins(const char x[][13], int d, int generic)
 {
-    file_list *wl = mm.workList;
+    file_list *wl = mm->workList;
     int filecount = 0;
 
     bulletins = new file_header *[wl->getNoOfFiles() + 1];
@@ -439,12 +425,12 @@ const char *pktbase::getDoorProg()
 
 file_header *pktbase::getHello()
 {
-    return (hello && *hello) ? mm.workList->existsF(hello) : 0;
+    return (hello && *hello) ? mm->workList->existsF(hello) : 0;
 }
 
 file_header *pktbase::getGoodbye()
 {
-    return (goodbye && *goodbye) ? mm.workList->existsF(goodbye) : 0;
+    return (goodbye && *goodbye) ? mm->workList->existsF(goodbye) : 0;
 }
 
 file_header **pktbase::getBulletins()
@@ -456,7 +442,12 @@ const char *pktbase::getTear(int)
 {
     static char tear[80];
 
-    sprintf(tear, "--- " MM_NAME "/%.58s v" MM_VERNUM, sysname());
+    const std::string prefix = "--- " MM_NAME "/";
+    const std::string suffix = " v" MM_VERNUM " UTF-8";
+    // Reserve the entire version suffix and the terminating NUL.
+    const size_t platformLimit = sizeof tear - prefix.size() - suffix.size() - 1;
+    const std::string line = prefix + std::string(sysname()).substr(0, platformLimit) + suffix;
+    memcpy(tear, line.c_str(), line.size() + 1);
 
     return tear;
 }
@@ -500,8 +491,10 @@ pktreply::upl_base::~upl_base()
     delete[] fname;
 }
 
-pktreply::pktreply()
+pktreply::pktreply(mmail *mmA, specific_driver *baseClassA)
 {
+    mm = mmA;
+    baseClass = (pktbase *) baseClassA;
     replyText = 0;
     uplListHead = 0;
     replyExists = false;
@@ -525,7 +518,7 @@ pktreply::~pktreply()
 bool pktreply::checkForReplies()
 {
     repFileName();
-    mychdir(mm.res.get(ReplyDir));
+    mychdir(mm->resourceObject->get(ReplyDir));
 
     mystat st(replyPacketName);
     replyExists = st.writeable();
@@ -545,9 +538,10 @@ void pktreply::init()
 
 void pktreply::uncompress()
 {
-    char *tmppath = fullpath(mm.res.get(ReplyDir), replyPacketName);
+    resource *ro = mm->resourceObject;
+    char *tmppath = fullpath(ro->get(ReplyDir), replyPacketName);
 
-    uncompressFile(tmppath, mm.res.get(UpWorkDir));
+    uncompressFile(ro, tmppath, ro->get(UpWorkDir));
 
     delete[] tmppath;
 }
@@ -731,14 +725,9 @@ const char *pktreply::getTear(int)
     return 0;
 }
 
-const char *pktreply::getBaseName()
-{
-    return mm.packet->getBaseName();
-}
-
 void pktreply::readRep()
 {
-    upWorkList = new file_list(mm.res.get(UpWorkDir));
+    upWorkList = new file_list(mm->resourceObject->get(UpWorkDir));
 
     FILE *repFile = upWorkList->ftryopen(replyInnerName);
 
@@ -797,10 +786,10 @@ area_header *pktreply::refreshArea()
 
 bool pktreply::makeReply()
 {
-    if (mychdir(mm.res.get(UpWorkDir)))
+    if (mychdir(mm->resourceObject->get(UpWorkDir)))
         fatalError("Could not cd to upworkdir in pktreply::makeReply");
 
-    bool offres = mm.areaList->anyChanged();
+    bool offres = mm->areaList->anyChanged();
     if (offres)
         offres = makeOffConfig();
     if (!noOfLetters && !offres) {
@@ -826,18 +815,20 @@ bool pktreply::makeReply()
     deleteReplies();
 
     // pack the files
-    int result = compressAddFile(mm.res.get(ReplyDir), replyPacketName,
+    int result = compressAddFile(mm->resourceObject,
+                 mm->resourceObject->get(ReplyDir), replyPacketName,
                  repTemplate(offres));
 
     // clean up the work area
-    clearDirectory(mm.res.get(UpWorkDir));
+    clearDirectory(mm->resourceObject->get(UpWorkDir));
 
     return !result && checkForReplies();
 }
 
 void pktreply::deleteReplies()
 {
-    char *tmppath = fullpath(mm.res.get(ReplyDir), replyPacketName);
+    char *tmppath = fullpath(mm->resourceObject->get(ReplyDir),
+                             replyPacketName);
 
     remove(tmppath);
 

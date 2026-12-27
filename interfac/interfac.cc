@@ -4,16 +4,16 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@tvnet.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "error.h"
 #include "interfac.h"
 
-void Interface::init()
+Interface::Interface()
 {
-    isoConsole = mm.res.getInt(Charset);
-    lynxNav = mm.res.getInt(UseLynxNav);
+    isoConsole = mm.resourceObject->getInt(Charset);
+    lynxNav = mm.resourceObject->getInt(UseLynxNav);
     searchItem = 0;
     goodbye = 0;
 #ifdef KEY_RESIZE
@@ -24,11 +24,14 @@ void Interface::init()
 #endif
     commandline = abortNow = dontSetAsRead = false;
     unsaved_reply = any_read = false;
-    state = nostate;
+    state = prevstate = searchstate = nostate;
     width_min = MINWIDTH;
-    height_min = mm.res.getInt(ExpertMode) ? MINHIEXPERT : MINHINORM;
-    on = false;
+    height_min = mm.resourceObject->getInt(ExpertMode) ?
+                 MINHIEXPERT : MINHINORM;
+}
 
+void Interface::init()
+{
     colorlist.Init();
     taglines.Init();
     addresses.Init();
@@ -52,7 +55,7 @@ void Interface::main()
     KeyHandle();
 }
 
-void Interface::close()
+Interface::~Interface()
 {
     delete screen;
     touchwin(stdscr);
@@ -60,13 +63,12 @@ void Interface::close()
     leaveok(stdscr, FALSE);
     echo();
     endwin();
-    on = false;
 }
 
 void Interface::init_colors()
 {
 #if defined(NCURSES_VERSION) || defined(PDCURSES)
-    bool trans = mm.res.getInt(Transparency);
+    bool trans = mm.resourceObject->getInt(Transparency);
     int bkcol = PAIR_NUMBER(ColorArray[C_SBACK]) & 7;
 #endif
     for (int back = COLOR_BLACK; back <= (COLOR_WHITE); back++)
@@ -87,10 +89,25 @@ void Interface::init_colors()
 void Interface::alive()
 {
     initscr();
+#ifdef NCURSES_VERSION
+    // Terminals can send normal or application cursor sequences with the
+    // same TERM. Never override another advertised key.
+    const char *home[] = {"\033OH", "\033[H", "\033[1~", "\033[7~"};
+    const char *end[] = {"\033OF", "\033[F", "\033[4~", "\033[8~"};
+    for (int n = 0; n < 4; ++n) {
+        if (key_defined(home[n]) == 0) define_key(home[n], KEY_HOME);
+        if (key_defined(end[n]) == 0) define_key(end[n], KEY_END);
+    }
+    const char *left[] = {"\033OD", "\033[D"};
+    const char *right[] = {"\033OC", "\033[C"};
+    for (int n = 0; n < 2; ++n) {
+        if (key_defined(left[n]) == 0) define_key(left[n], KEY_LEFT);
+        if (key_defined(right[n]) == 0) define_key(right[n], KEY_RIGHT);
+    }
+#endif
     refresh();
-    on = true;
 
-    if (mm.res.getInt(UseColors))
+    if (mm.resourceObject->getInt(UseColors))
         start_color();
 
 #if defined(NCURSES_VERSION) || defined(PDCURSES)
@@ -102,7 +119,7 @@ void Interface::alive()
     nonl();
 
 #ifdef USE_MOUSE
-    if (mm.res.getInt(Mouse))
+    if (mm.resourceObject->getInt(Mouse))
         mousemask(BUTTON1_CLICKED | BUTTON1_DOUBLE_CLICKED |
                   BUTTON3_CLICKED, 0);
 #endif
@@ -116,7 +133,7 @@ void Interface::screen_init()
 
     screen = new Win(LINES, COLS, 0, C_SBACK);
 
-    if (mm.res.getInt(BackFill)) {
+    if (mm.resourceObject->getInt(BackFill)) {
         for (int y = 1; y < (LINES - 1); y++)
             for (int x = 1; x < (COLS - 1); x++)
                 screen->put(y, x, MM_BOARD);
@@ -131,14 +148,14 @@ void Interface::screen_init()
     // Border and title:
 
 #if defined(PDCURSES)
-    PDC_set_title(MM_NAME);
+    PDC_set_title(MM_DISPLAY_NAME);
 #endif
-    sprintf(tmp, MM_TOPHEADER, sysname());
+    sprintf(tmp, MM_TOPHEADER);
     screen->boxtitle(C_SBORDER, tmp, emph(C_SBACK));
 
     // Help window area:
 
-    if (!mm.res.getInt(ExpertMode)) {
+    if (!mm.resourceObject->getInt(ExpertMode)) {
         screen->attrib(C_SSEPBOTT);
         screen->horizline(LINES - 5);
     }
@@ -184,10 +201,19 @@ int Interface::WarningWindow(const char *warning, const char **selectors,
         x = z + 4;
         itemlen = z / items;
     }
-    width = x;
-
-    ShadowedWin warn(7, width, (LINES >> 1) - 4, C_WTEXT);
-    warn.put(2, (x - z) >> 1, warning);
+    width = x < COLS - 4 ? x : COLS - 4;
+    itemlen = (width - 3) / items;
+    std::string message = textcodec::valid(warning) ? warning :
+        textcodec::to_utf8(warning, isoConsole ? TextLatin1 : TextCP437);
+    std::vector<std::string> warningLines = textcodec::wrap(message, width - 4);
+    if (warningLines.empty()) warningLines.push_back("");
+    if (warningLines.size() > (size_t)(LINES - 9)) warningLines.resize(LINES - 9);
+    int buttonrow = warningLines.size() + 3, height = buttonrow + 3;
+    int top = (LINES - height) / 2;
+    ShadowedWin warn(height, width, top, C_WTEXT);
+    warn.setUtf8(true);
+    for (size_t line = 0; line < warningLines.size(); line++)
+        warn.put(2 + line, (width - textcodec::width(warningLines[line])) / 2, warningLines[line].c_str());
 
     // Display each item:
 
@@ -195,10 +221,10 @@ int Interface::WarningWindow(const char *warning, const char **selectors,
         x = curitem * itemlen + ((itemlen - strlen(*p) + 5) >> 1);
 
         warn.attrib(C_WTEXT);
-        warn.put(4, x + 1, *p + 1);
+        warn.put(buttonrow, x + 1, *p + 1);
 
         warn.attrib(C_WTEXTHI);
-        warn.put(4, x, **p++);
+        warn.put(buttonrow, x, **p++);
     }
 
     // Main loop -- highlight selected item and process keystrokes:
@@ -207,8 +233,8 @@ int Interface::WarningWindow(const char *warning, const char **selectors,
         for (p = selectors, curitem = 0; curitem < items; curitem++, p++) {
             z = strlen(*p);
             x = curitem * itemlen + ((itemlen - z + 5) >> 1);
-            warn.put(4, x - 1, (def_val == curitem) ? '[' : ' ');
-            warn.put(4, x + z, (def_val == curitem) ? ']' : ' ');
+            warn.put(buttonrow, x - 1, (def_val == curitem) ? '[' : ' ');
+            warn.put(buttonrow, x + z, (def_val == curitem) ? ']' : ' ');
         }
         warn.cursor_on();  // For SIGWINCH
         warn.update();
@@ -231,7 +257,7 @@ int Interface::WarningWindow(const char *warning, const char **selectors,
 #ifdef USE_MOUSE
             case MM_MOUSE:
                 mm_mouse_get();
-                if ((LINES >> 1) == mm_mouse_event.y)
+                if (top + buttonrow == mm_mouse_event.y)
                     for (p = selectors, curitem = 0; (curitem < items)
                          && !result; curitem++, p++) {
 
@@ -360,6 +386,10 @@ void Interface::newstate(statetype n)
     case letterlist:
         helpreset(oldst);
         currList = &letters;
+        if (oldst == letter) {
+            mm.letterList->refreshOrder();
+            letters.ResetActive();
+        }
         letters.MakeActive();
         break;
     case letter:
@@ -397,13 +427,27 @@ void Interface::newstate(statetype n)
 
 void Interface::changestate(statetype n)
 {
+    bool graphicsTransition=(state==letter && n==ansiwin) || (state==ansiwin && n==letter);
     oldstate(state);
+    if(graphicsTransition) {
+        werase(stdscr);
+        clearok(stdscr,TRUE);
+        wrefresh(stdscr);
+    }
     newstate(n);
 }
 
-void Interface::redraw()
+void Interface::redraw(bool full)
 {
+    if (full) {
+        // Discard the physical screen before rebuilding windows: byte and
+        // Unicode cell widths can leave glyphs outside curses' dirty regions.
+        werase(stdscr);
+        clearok(stdscr, TRUE);
+        wrefresh(stdscr);
+    }
     changestate(state);
+    if (full) doupdate();
 }
 
 void Interface::newpacket()
@@ -422,11 +466,11 @@ void Interface::newpacket()
     }
     mm.openReply();
 
-    mm.areaList = new area_list();
+    mm.areaList = new area_list(&mm);
     int noOfReplies = mm.areaList->getRepList();
-    mm.initRead();
+    mm.driverList->initRead();
     if (mm.getOffConfig() || noOfReplies) {
-        mm.areaList->setMode(0);
+        mm.areaList->setMode(mm.areaList->getMode() - 1);
         mm.areaList->relist();
     }
 
@@ -521,7 +565,7 @@ bool Interface::back()
         if (any_read)
             save_read();
         if (unsaved_reply)
-            if (mm.res.getInt(AutoSaveReplies) ||
+            if (mm.resourceObject->getInt(AutoSaveReplies) ||
                 WarningWindow("The REPLY area has changed. Save changes?")) {
 
                 redraw();
@@ -596,7 +640,7 @@ void Interface::kill_letter()
 
 void Interface::create_reply_packet()
 {
-    static int lines = mm.res.getInt(MaxLines);
+    static int lines = mm.resourceObject->getInt(MaxLines);
     if (lines)
         letterwindow.SplitAll(lines);
 
@@ -702,7 +746,7 @@ int Interface::areaMenu()
 void Interface::setUnsaved()
 {
     unsaved_reply = true;
-    if (mm.res.getInt(AutoSaveReplies))
+    if (mm.resourceObject->getInt(AutoSaveReplies))
         create_reply_packet();
 }
 
@@ -844,7 +888,7 @@ bool Interface::fromCommandLine(const char *pktname)
 
     if (!commandline) {
         char *cdir = mygetcwd();
-        mm.res.set_noalloc(PacketDir, cdir);
+        mm.resourceObject->set_noalloc(PacketDir, cdir);
 
         main();
 
@@ -866,6 +910,94 @@ bool Interface::fromCommandLine(const char *pktname)
         state = nostate;
     }
     return commandline;
+}
+
+int Interface::chooseUtf8Conference(const std::vector<int> &targets)
+{
+    int selected = 0, first = 0, count = targets.size();
+    int rows = count < LINES - 9 ? count : LINES - 9;
+    int width = COLS - 8 < 76 ? COLS - 8 : 76;
+    ShadowedWin chooser(rows + 5, width, (LINES - rows - 5) / 2,
+                        C_ALBORDER, "REPLY conference encoding", C_ALBTEXT);
+    chooser.setUtf8(true);
+    chooser.attrib(C_ALHEADTEXT);
+    chooser.put(1, 2, "Choose a destination to toggle:");
+    chooser.put(rows + 3, 2, "Enter: toggle   Esc/Q: cancel");
+    for (;;) {
+        if (selected < first) first = selected;
+        if (selected >= first + rows) first = selected - rows + 1;
+        for (int row = 0; row < rows; ++row) {
+            int index = first + row, area = targets[index];
+            std::string label = mm.areaList->encoding(area) == TextUTF8 ? "[UTF-8]  " : "[Legacy] ";
+            label += mm.areaList->getShortName(area);
+            label += "  ";
+            label += textcodec::to_utf8(mm.areaList->getDescription(area), isoConsole ? TextLatin1 : TextCP437);
+            label = textcodec::columns(label, width - 4);
+            label.append(width - 4 - textcodec::width(label), ' ');
+            chooser.attrib(index == selected ? ColorArray[C_ALPACKETLINE] | A_REVERSE : noemph(C_ALPACKETLINE));
+            chooser.putUtf8(row + 2, 2, label);
+        }
+        chooser.update();
+        switch (chooser.inkey()) {
+        case MM_UP: if (selected) --selected; break;
+        case MM_DOWN: if (selected + 1 < count) ++selected; break;
+        case MM_HOME: selected = 0; break;
+        case MM_END: selected = count - 1; break;
+        case MM_PPAGE: selected = selected > rows ? selected - rows : 0; break;
+        case MM_NPAGE: selected = selected + rows < count ? selected + rows : count - 1; break;
+        case MM_ENTER: return targets[selected];
+        case MM_ESC: case 'q': case 'Q': return -1;
+#ifdef KEY_RESIZE
+        // Let the main loop rebuild all windows at the new dimensions.
+        case KEY_RESIZE: resized = true; return -1;
+#endif
+        }
+    }
+}
+
+void Interface::toggleConferenceUtf8()
+{
+#ifndef MM_WIDE
+    nonFatalError("UTF-8 view requires a wide-character build");
+    return;
+#endif
+    if (state == ansiwin && !ansiwindow.hasConference()) return;
+    int area;
+    if (state == arealist) {
+        mm.areaList->gotoActive(areas.getActive());
+        area = mm.areaList->getAreaNo();
+    } else {
+        // A filtered empty list has no focused header, even if hidden messages exist.
+        if (!mm.letterList || !mm.letterList->noOfActive()) {
+            nonFatalError("No message is selected. Select a message or a QWK conference first.");
+            redraw(true);
+            return;
+        }
+        if (state == letterlist) mm.letterList->gotoActive(letters.getActive());
+        area = mm.letterList->getAreaID();
+    }
+    std::vector<int> targets = mm.areaList->utf8Targets(area);
+    if (targets.empty()) {
+        nonFatalError(state == arealist && mm.areaList->isReplyArea() && !mm.areaList->getNoOfLetters()
+            ? "REPLY is empty. Select a QWK conference or create a reply first."
+            : "Select a message or a QWK conference first");
+        redraw(true);
+        return;
+    }
+    int target = targets.size() == 1 ? targets[0] : chooseUtf8Conference(targets);
+    if (target >= 0 && mm.areaList->toggleUtf8(target)) {
+        // The area-list state has no live letter list. Refresh it only when open.
+        if (state != arealist) {
+            mm.letterList->refreshHeaders(target);
+            letters.setActive(mm.letterList->getActive());
+        }
+        letterwindow.encodingChanged();
+        if (state == ansiwin) ansiwindow.refreshEncoding();
+    }
+#ifdef KEY_RESIZE
+    if (resized) sigwinch();
+#endif
+    redraw(true);
 }
 
 void Interface::KeyHandle()  // Main loop
@@ -949,6 +1081,10 @@ void Interface::KeyHandle()  // Main loop
             case 'C':
                 isoConsole = !isoConsole;
                 redraw();
+                break;
+            case 21:            // Ctrl+U: session-only UTF-8 conference mode
+                if (state == arealist || state == letterlist || state == letter || state == ansiwin)
+                    toggleConferenceUtf8();
                 break;
             case 'O':
                 switch (state) {

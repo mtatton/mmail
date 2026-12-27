@@ -14,12 +14,24 @@ extern "C" {
 
 class mystat;
 
+// Save the caller's terminal settings, including changes made by an editor.
+struct TerminalStateData;
+class TerminalState
+{
+    TerminalStateData *data;
+    TerminalState(const TerminalState &);
+    TerminalState &operator=(const TerminalState &);
+ public:
+    TerminalState();
+    ~TerminalState();
+};
+
 char *myfgets(char *, int, FILE *);
 int mysystem(const char *);
 int mysystem2(const char *, const char *);
 char *mytmpdir(const char *);
 char *mytmpnam();
-void edit(const char *);
+int edit(const char *, bool = false);
 int mychdir(const char *);
 int mymkdir(const char *);
 void myrmdir(const char *);

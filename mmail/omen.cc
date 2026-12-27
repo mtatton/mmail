@@ -2,7 +2,7 @@
  * MultiMail offline mail reader
  * OMEN
 
- Copyright 1999-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1999-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "omen.h"
@@ -16,13 +16,13 @@ enum {OM_WRITE = 1, OM_SYSOP = 2, OM_PRIVATE = 4, OM_PUBLIC = 8,
 // The OMEN methods
 // -----------------------------------------------------------------
 
-omen::omen() : pktbase()
+omen::omen(mmail *mmA) : pktbase(mmA)
 {
     strcpy(extent, defExtent());
 
     readSystemBBS();
 
-    infile = mm.workList->ftryopen("newmsg");
+    infile = mm->workList->ftryopen("newmsg");
     if (!infile)
         fatalError("Could not open NEWMSGxy.TXT");
 
@@ -42,7 +42,7 @@ area_header *omen::getNextArea()
     int cMsgNum = areas[ID].nummsgs;
     bool x = (areas[ID].num == -1);
 
-    area_header *tmp = new area_header(ID + 1, areas[ID].numA,
+    area_header *tmp = new area_header(mm, ID + 1, areas[ID].numA,
         areas[ID].name, (x ? "Letters addressed to you" :
         areas[ID].name), (x ? "OMEN personal" : "OMEN"),
         areas[ID].attr | (cMsgNum ? ACTIVE : 0), cMsgNum, 0, 35, 72);
@@ -67,7 +67,7 @@ void omen::buildIndices()
     char junk[12];
     const char *p;
     int personal = 0;
-    const char *name = mm.res.get(UserName);
+    const char *name = mm->resourceObject->get(UserName);
     size_t nlen = name ? strlen(name) : 0;
     bool checkpers = name && nlen;
 
@@ -190,7 +190,7 @@ letter_header *omen::getNextLetter()
 
     currentLetter++;
 
-    return new letter_header(subject, to, from, date, 0, refnum,
+    return new letter_header(mm, subject, to, from, date, 0, refnum,
         letterID, msgnum, areaID, (priflag == 'P'), len, this, na,
         !(!(areas[areaID].attr & LATINCHAR)));
 }
@@ -210,12 +210,12 @@ void omen::readSystemBBS()
         char BrdName[16];
     } *areatmp;
 
-    file_list *wl = mm.workList;
+    file_list *wl = mm->workList;
 
     hasOffConfig = useLatin = 0;
 
     // The following info is unavailable in OMEN:
-    const char *defName = mm.res.get(UserName);
+    const char *defName = mm->resourceObject->get(UserName);
 
     LoginName = strdupplus((defName && *defName) ? defName :
                            "(set on upload)");
@@ -294,7 +294,8 @@ void omen::readSystemBBS()
             else {
                 int len = areatmp[x - 1].BrdNameLen;
                 areas[x].name = new char[len + 1];
-                strnzcpy(areas[x].name, areatmp[x - 1].BrdName, len);
+                strncpy(areas[x].name, areatmp[x - 1].BrdName, len);
+                areas[x].name[len] = '\0';
             }
         }
         if (infile)
@@ -321,9 +322,21 @@ bool omen::isLatin()
 enum {OMR_SAVE = 1, OMR_DEL = 2, OMR_TOGGLE = 4, OMR_MOVE = 8,
       OMR_PRIVATE = 0x10, OMR_ALIAS = 0x20};
 
+static void validateOmenReply(const omenReplyRec &record)
+{
+    if (record.sublen > sizeof record.subject)
+        fatalError("Invalid OMEN reply subject length");
+    if (record.tolen > sizeof record.to)
+        fatalError("Invalid OMEN reply recipient length");
+    if (record.aliaslen > sizeof record.alias)
+        fatalError("Invalid OMEN reply alias length");
+}
+
 omenrep::upl_omen::upl_omen(const char *name) : pktreply::upl_base(name)
 {
     memset(&omen_rec, 0, sizeof(omen_rec));
+    memset(subject, 0, sizeof subject);
+    memset(to, 0, sizeof to);
 }
 
 // convert OMEN reply packet header to C structures
@@ -331,6 +344,7 @@ bool omenrep::upl_omen::init(FILE *rep)
 {
     if (fread(&omen_rec, sizeof omen_rec, 1, rep) != 1)
         return false;
+    validateOmenReply(omen_rec);
 
     refnum = (getshort(omen_rec.msghighnumber) << 16) +
              getshort(omen_rec.msgnumber);
@@ -343,8 +357,10 @@ bool omenrep::upl_omen::init(FILE *rep)
         na.point = 0;    // points aren't supported :-(
         na.isSet = true;
     }
-    strnzcpy(subject, omen_rec.subject, omen_rec.sublen);
-    strnzcpy(to, omen_rec.to, omen_rec.tolen);
+    memcpy(subject, omen_rec.subject, omen_rec.sublen);
+    subject[omen_rec.sublen] = '\0';
+    memcpy(to, omen_rec.to, omen_rec.tolen);
+    to[omen_rec.tolen] = '\0';
 
     origArea = getshort(&omen_rec.curboard);
 
@@ -369,8 +385,9 @@ void omenrep::upl_omen::output(FILE *rep)
         putshort(omen_rec.destnode, na.node);
     }
     omen_rec.sublen = strlen(subject);
-    memcpy(omen_rec.subject, subject, omen_rec.sublen);
     omen_rec.tolen = strlen(to);
+    validateOmenReply(omen_rec);
+    memcpy(omen_rec.subject, subject, omen_rec.sublen);
     memcpy(omen_rec.to, to, omen_rec.tolen);
 
     putshort(&omen_rec.curboard, origArea);
@@ -378,7 +395,8 @@ void omenrep::upl_omen::output(FILE *rep)
     fwrite(&omen_rec, sizeof omen_rec, 1, rep);
 }
 
-omenrep::omenrep() : pktreply()
+omenrep::omenrep(mmail *mmA, specific_driver *baseClassA) :
+    pktreply(mmA, baseClassA)
 {
 }
 
@@ -397,7 +415,7 @@ bool omenrep::getRep1(FILE *rep, upl_omen *l, int recnum)
     if (!l->init(rep))
         return false;
 
-    sprintf(orgname, "msg%s%02d.txt", getBaseName(), recnum);
+    sprintf(orgname, "msg%s%02d.txt", baseClass->getBaseName(), recnum);
 
     orgfile = upWorkList->ftryopen(orgname);
     if (orgfile) {
@@ -423,24 +441,37 @@ bool omenrep::getRep1(FILE *rep, upl_omen *l, int recnum)
 // convert all replies
 void omenrep::getReplies(FILE *repFile)
 {
-    noOfLetters = upWorkList->getSize() / sizeof(omenReplyRec);
-
-    upl_omen baseUplList, *currUplList = &baseUplList;
-
-    for (int c = 0; c < noOfLetters; c++) {
-        currUplList->nextRecord = new upl_omen;
-        currUplList = (upl_omen *) currUplList->nextRecord;
-        if (!getRep1(repFile, currUplList, c)) {
-            delete currUplList;
-            break;
-        }
+    // Validate the entire set before getRep1 consumes any extracted body files.
+    long start = ftell(repFile);
+    omenReplyRec record;
+    size_t count;
+    noOfLetters = 0;
+    int total = 0;
+    while ((count = fread(&record, 1, sizeof record, repFile)) != 0) {
+        if (count != sizeof record) fatalError("Truncated OMEN reply record");
+        validateOmenReply(record);
+        total++;
     }
-    uplListHead = baseUplList.nextRecord;
+    if (ferror(repFile) || fseek(repFile, start, SEEK_SET))
+        fatalError("Error reading OMEN reply records");
+
+    upl_omen *previous = 0;
+    for (int c = 0; c < total; c++) {
+        upl_omen *next = new upl_omen;
+        if (!getRep1(repFile, next, c)) {
+            delete next;
+            fatalError("Error reading validated OMEN reply record");
+        }
+        if (previous) previous->nextRecord = next;
+        else uplListHead = next;
+        previous = next;
+        noOfLetters++;
+    }
 }
 
 area_header *omenrep::getNextArea()
 {
-    return new area_header(0, "REPLY", "REPLIES",
+    return new area_header(mm, 0, "REPLY", "REPLIES",
         "Letters written by you",  "OMEN replies",
         (COLLECTION | REPLYAREA | ACTIVE | PUBLIC | PRIVATE),
         noOfLetters, 0, 35, 72);
@@ -449,15 +480,15 @@ area_header *omenrep::getNextArea()
 letter_header *omenrep::getNextLetter()
 {
     upl_omen *current = (upl_omen *) uplListCurrent;
-    const char *defName = mm.res.get(UserName);
+    const char *defName = mm->resourceObject->get(UserName);
 
-    letter_header *newLetter = new letter_header(
+    letter_header *newLetter = new letter_header(mm,
         current->subject, current->to, (defName && *defName) ?
         defName : "(set on upload)", "(set on upload)", 0,
         current->refnum, currentLetter, currentLetter,
-        ((omen *) mm.packet)->getXNum(current->origArea) + 1,
+        ((omen *) baseClass)->getXNum(current->origArea) + 1,
         current->privat, current->msglen, this, current->na,
-        ((omen *) mm.packet)->isLatin());
+        ((omen *) baseClass)->isLatin());
 
     currentLetter++;
     uplListCurrent = uplListCurrent->nextRecord;
@@ -471,8 +502,10 @@ void omenrep::enterLetter(letter_header &newLetter,
 
     strncpy(newList->subject, newLetter.getSubject(), 72);
     strncpy(newList->to, newLetter.getTo(), 35);
+    newList->subject[72] = '\0';
+    newList->to[35] = '\0';
 
-    newList->origArea = atoi(mm.areaList->getShortName());
+    newList->origArea = atoi(mm->areaList->getShortName());
     newList->privat = newLetter.getPrivate();
     newList->refnum = newLetter.getReplyTo();
     newList->na = newLetter.getNetAddr();
@@ -491,7 +524,7 @@ void omenrep::addRep1(FILE *rep, upl_base *node, int recnum)
 
     l->output(rep);
 
-    sprintf(dest, "MSG%s%02d.TXT", getBaseName(), recnum);
+    sprintf(dest, "MSG%s%02d.TXT", baseClass->getBaseName(), recnum);
 
     orgfile = fopen(l->fname, "rt");
     if (orgfile) {
@@ -529,10 +562,10 @@ void omenrep::addHeader(FILE *)
 // set names for reply packet files
 void omenrep::repFileName()
 {
-    const char *basename = getBaseName();
+    const char *basename = baseClass->getBaseName();
 
     sprintf(replyPacketName, "return%c%c.%s", tolower(basename[0]),
-            tolower(basename[1]), ((omen *) mm.packet)->getExtent());
+            tolower(basename[1]), ((omen *) baseClass)->getExtent());
     sprintf(replyInnerName, "HEADER%s.BBS", basename);
 }
 
@@ -552,14 +585,14 @@ bool omenrep::getOffConfig()
     FILE *olc;
 
     bool status = false;
-    upWorkList = new file_list(mm.res.get(UpWorkDir));
+    upWorkList = new file_list(mm->resourceObject->get(UpWorkDir));
 
     olc = upWorkList->ftryopen("select");
     if (olc) {
         char line[128];
         int areaOMEN, areaNo, current = -1;
 
-        area_list *al = mm.areaList;
+        area_list *al = mm->areaList;
         int maxareas = al->noOfAreas();
 
         // Like Blue Wave, areas are dropped unless listed in
@@ -569,7 +602,7 @@ bool omenrep::getOffConfig()
         do {
             myfgets(line, sizeof line, olc);
             sscanf(line, "%d", &areaOMEN);
-            areaNo = ((omen *) mm.packet)->getXNum(areaOMEN) + 1;
+            areaNo = ((omen *) baseClass)->getXNum(areaOMEN) + 1;
 
             for (int c = current + 1; c < maxareas; c++) {
                 al->gotoArea(c);
@@ -598,25 +631,25 @@ bool omenrep::makeOffConfig()
     FILE *todoor;
     char fname[13];
 
-    sprintf(fname, "SELECT%s.CNF", getBaseName());
+    sprintf(fname, "SELECT%s.CNF", baseClass->getBaseName());
 
     todoor = fopen(fname, "wb");
     if (!todoor)
         return false;
 
-    int oldarea = mm.areaList->getAreaNo();
+    int oldarea = mm->areaList->getAreaNo();
 
-    int maxareas = mm.areaList->noOfAreas();
+    int maxareas = mm->areaList->noOfAreas();
     for (int areaNo = 0; areaNo < maxareas; areaNo++) {
-        mm.areaList->gotoArea(areaNo);
-        unsigned long attrib = mm.areaList->getType();
+        mm->areaList->gotoArea(areaNo);
+        unsigned long attrib = mm->areaList->getType();
 
         if (!(attrib & COLLECTION) && (((attrib & ACTIVE)
             && !(attrib & DROPPED)) || (attrib & ADDED)))
 
-            fprintf(todoor, "%s\n", mm.areaList->getShortName());
+            fprintf(todoor, "%s\n", mm->areaList->getShortName());
     }
-    mm.areaList->gotoArea(oldarea);
+    mm->areaList->gotoArea(oldarea);
     fclose(todoor);
 
     return true;

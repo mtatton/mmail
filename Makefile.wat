@@ -52,7 +52,7 @@ CPPFLAGS = -I$(CURS_DIR)
 .cc.obj:	.autodepend
 	$(COMPILER) $(CPPFLAGS) $<
 
-MOBJS = misc.$(O) resource.$(O) mmail.$(O) filelist.$(O) netadd.$(O) &
+MOBJS = ans.$(O) textcodec.$(O) misc.$(O) resource.$(O) mmail.$(O) driverl.$(O) filelist.$(O) &
 area.$(O) letter.$(O) read.$(O) compress.$(O) pktbase.$(O) bw.$(O) &
 qwk.$(O) omen.$(O) soup.$(O) opx.$(O)
 

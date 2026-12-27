@@ -3,7 +3,7 @@
  * main_read_class, reply_read_class
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "mmail.h"
@@ -17,8 +17,11 @@ read_class::~read_class()
 
 /* main_read_class -- for regular areas */
 
-main_read_class::main_read_class(specific_driver *driverA) : driver(driverA)
+main_read_class::main_read_class(mmail *mmA, specific_driver *driverA) :
+    mm(mmA), driver(driverA)
 {
+    ro = mm->resourceObject;
+
     noOfAreas = driver->getNoOfAreas();
     noOfLetters = new int[noOfAreas];
     readStore = new int *[noOfAreas];
@@ -35,7 +38,7 @@ main_read_class::main_read_class(specific_driver *driverA) : driver(driverA)
     }
 
     hasPersArea = driver->hasPersArea();
-    hasPersNdx = !(!(mm.workList->exists("personal.ndx")));
+    hasPersNdx = !(!(mm->workList->exists("personal.ndx")));
 }
 
 main_read_class::~main_read_class()
@@ -52,9 +55,9 @@ void main_read_class::init()
     // then look for an old-style file, and use the most recent:
 
     file_header *redfile, *oldfile;
-    file_list *wl = mm.workList;
+    file_list *wl = mm->workList;
 
-    redfile = wl->existsF(readFilePath(mm.res.get(PacketName)));
+    redfile = wl->existsF(readFilePath(ro->get(PacketName)));
     if (!redfile)
         redfile = wl->existsF(".red");
 
@@ -87,7 +90,7 @@ void main_read_class::init()
 
             for (int c = skip; c < noOfAreas; c++)
                 for (int d = 0; d < noOfLetters[c]; d++)
-                    setStatus(c, d, fgetc(readFile));
+                    readStore[c][d] = fgetc(readFile);
 
             fclose(readFile);
         }
@@ -96,32 +99,25 @@ void main_read_class::init()
 
 void main_read_class::setRead(int area, int letter, bool value)
 {
-    int flag = getStatus(area, letter);
-
     if (value)
-        flag |= MS_READ;
+        readStore[area][letter] |= MS_READ;
     else
-        flag &= ~MS_READ;
-
-    setStatus(area, letter, flag);
+        readStore[area][letter] &= ~MS_READ;
 }
 
 bool main_read_class::getRead(int area, int letter)
 {
-    return !(!(getStatus(area, letter) & MS_READ));
+    return !(!(readStore[area][letter] & MS_READ));
 }
 
 void main_read_class::setStatus(int area, int letter, int value)
 {
-    int *areaP = readStore[area];
-    if (areaP)
-        areaP[letter] = value;
+    readStore[area][letter] = value;
 }
 
 int main_read_class::getStatus(int area, int letter)
 {
-    int *areaP = readStore[area];
-    return areaP ? areaP[letter] : 0;
+    return readStore[area][letter];
 }
 
 int main_read_class::getNoOfUnread(int area)
@@ -129,7 +125,7 @@ int main_read_class::getNoOfUnread(int area)
     int tmp = 0;
 
     for (int c = 0; c < noOfLetters[area]; c++)
-        if (!(getStatus(area, c) & MS_READ))
+        if (!(readStore[area][c] & MS_READ))
             tmp++;
     return tmp;
 }
@@ -139,7 +135,7 @@ int main_read_class::getNoOfMarked(int area)
     int tmp = 0;
 
     for (int c = 0; c < noOfLetters[area]; c++)
-        if (getStatus(area, c) & MS_MARKED)
+        if (readStore[area][c] & MS_MARKED)
             tmp++;
     return tmp;
 }
@@ -150,7 +146,7 @@ bool main_read_class::saveAll()
 
     bool oldused = !(!oldFileN);
 
-    if (mychdir(mm.res.get(WorkDir)))
+    if (mychdir(ro->get(WorkDir)))
         fatalError("Unable to change to work directory");
 
     if (oldused) {
@@ -165,18 +161,18 @@ bool main_read_class::saveAll()
     if (!oldused) {
         FILE *readFile;
 
-        readFileN = readFilePath(mm.res.get(PacketName));
+        readFileN = readFilePath(ro->get(PacketName));
         readFile = fopen(readFileN, "wb");
 
         for (int c = (hasPersArea && !hasPersNdx); c < noOfAreas; c++)
             for (int d = 0; d < noOfLetters[c]; d++)
-                fputc(getStatus(c, d), readFile);
+                fputc(readStore[c][d], readFile);
 
         fclose(readFile);
     }
 
     // add the .red file to the packet
-    return !compressAddFile(mm.res.get(PacketDir), mm.res.get(PacketName),
+    return !compressAddFile(ro, ro->get(PacketDir), ro->get(PacketName),
                             oldFileN ? oldFileN : readFileN);
 }
 
@@ -191,7 +187,7 @@ const char *main_read_class::readFilePath(const char *FileN)
 /* reply_read_class -- for reply areas */
 /* (Formerly known as dummy_read_class, because it does almost nothing) */
 
-reply_read_class::reply_read_class(specific_driver *)
+reply_read_class::reply_read_class(mmail *, specific_driver *)
 {
 }
 

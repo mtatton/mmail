@@ -3,7 +3,7 @@
  * help windows
 
  Copyright 1996-1997 Kolossvary Tamas <thomas@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -15,7 +15,7 @@ HelpWindow::HelpWindow()
 
 void HelpWindow::newHelpMenu(const char **keys, const char **func, int it)
 {
-    if (mm.res.getInt(ExpertMode))
+    if (mm.resourceObject->getInt(ExpertMode))
         menu = 0;
     else {
         int x, y, z, end;
@@ -94,14 +94,14 @@ void HelpWindow::h_arealist()
     static const char *keys[] = {
         "Q", "Enter", "F2, !",
         "E", "S, Ins", "U, Del",
-        "L", "-", "+"
+        "L", "-", "+", "^U"
     }, *func[] = {
         "back to packet list", "select area", "Make reply packet",
         "Enter letter in area", "Subscribe", "Unsubscribe",
-       "all/subscribed/active", "prev non-empty", "next non-empty"
+       "all/subscribed/active", "prev non-empty", "next non-empty", "UTF-8 conference toggle"
     };
 
-    newHelpMenu(keys, func, 9);
+    newHelpMenu(keys, func, 10);
 }
 
 void HelpWindow::h_letterlist()
@@ -112,14 +112,14 @@ void HelpWindow::h_letterlist()
         "U", "M",
 
         "A", "^T", "F2, !",
-        "^E", "-", "+"
+        "^E", "-", "+", "^U"
     }, *func[] = {
         "List all/unread/marked", "read letter", "change sort type",
         "Enter letter in area", "Forward letter", "Save (all/marked)",
         "Unread/read toggle", "Mark/unmark",
 
         "Addressbook", "Tagline editor", "make reply packet",
-        "Enter from addressbook", "previous unread", "next unread"
+        "Enter from addressbook", "previous unread", "next unread", "UTF-8 conference toggle"
     }, *repkeys[] = {
         "K", "Enter", "$",
         "E", "^F", "S",
@@ -135,21 +135,24 @@ void HelpWindow::h_letterlist()
     };
 
     if (!mm.areaList->isReplyArea())
-        newHelpMenu(keys, func, 14);
+        newHelpMenu(keys, func, 15);
     else
         newHelpMenu(repkeys, repfunc, 11);
 }
 
 void HelpWindow::h_letter(bool isAnsi)
 {
-    enum {width = 60, citems = 18, regitems = 7, repitems = 3, ansitems = 13};
+    enum {width = 60, citems = 21, regitems = 7, repitems = 3, ansitems = 16};
 
     static const char *common[citems] = {
         "S - Save letter",
         "A - Addressbook",
         "C - toggle Character set",
+        "^U - UTF-8 conference",
         "D - Decrypt (rot13) toggle",
-        "X - eXtra (hidden) lines",
+        "F3,X,H - Kludges/SEEN-BY",
+        "F4 - ANSI/plain conference",
+        "[, ] - pan ANSI left/right",
         "I - Ignore soft CRs toggle",
         "^T - Tagline editor",
         "^F - Forward letter",
@@ -157,11 +160,11 @@ void HelpWindow::h_letter(bool isAnsi)
         "V, ^V, ^A - ANSI viewer",
         "/ - start a search",
         ". - repeat last search",
-        "- - previous letter",
-        "+, Enter - next letter",
+        "Left, - - previous letter",
+        "Right/+/Enter - next letter",
         "Space - page through area",
         "^Z - command shell",
-        "Q - back to letter list",
+        "Esc, Q - back to letter list",
         "^X - eXit " MM_NAME " now"
     }, *regular[] = {
         "E - Enter new letter (post)",
@@ -177,7 +180,11 @@ void HelpWindow::h_letter(bool isAnsi)
         "^B - Break reply into parts"
     }, *ansi[] = {
         "S - Save to file",
+        "F3,X,H - Kludges/SEEN-BY",
+        "F4 - ANSI/plain conference",
+        "[, ] - pan ANSI left/right",
         "C - toggle Character set",
+        "^U - UTF-8 conference",
         "V, A, ^A - Animate",
         "/ - start a search",
         ". - repeat last search",
@@ -185,8 +192,6 @@ void HelpWindow::h_letter(bool isAnsi)
         "- - previous",
         "+ - next",
         "@ - toggle at-code parsing",
-        "| - toggle pipe codes",
-        "1 - toggle Synchronet codes",
         "^V - toggle AVATAR parsing",
         "^B - toggle BSAVE parsing",
         "Q - Quit ANSI viewer"
@@ -223,7 +228,7 @@ void HelpWindow::h_letter(bool isAnsi)
 
 void HelpWindow::MakeActive()
 {
-    switch (ui.active()) {
+    switch (ui->active()) {
     case ansi_help:
         h_letter(true);
         break;
@@ -244,7 +249,7 @@ void HelpWindow::MakeActive()
 
 void HelpWindow::Delete()
 {
-    switch (ui.active()) {
+    switch (ui->active()) {
     case ansi_help:
     case letter_help:
         delete (ShadowedWin *) menu;

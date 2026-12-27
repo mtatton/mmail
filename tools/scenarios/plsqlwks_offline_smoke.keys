@@ -1,0 +1,3 @@
+# Exercise the real ncurses application without requiring an Oracle database.
+wait "ERROR connecting to Oracle"
+key CTRL_Q

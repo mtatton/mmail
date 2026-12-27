@@ -1,66 +1,60 @@
-MultiMail Offline Reader
-========================
+MultiMail 0.51.1-utf8
+====================
 
-MultiMail is an offline mail packet reader for Unix / Linux, MS-DOS,
-OS/2, Windows, macOS, and other systems, using a curses-based interface.
-It supports the Blue Wave, QWK, OMEN, SOUP and OPX formats.
+What's New in version 0.51.1-utf8?
+---------------------------
 
-MultiMail is free, open source software, distributed under the [GNU
-General Public License][gpl], version 3 or later.
+This local version adds optional UTF-8 QWK conferences for Linux and Windows.
+ANSI conference messages now display graphics automatically. **F4** switches
+the current conference between automatic ANSI and plain text for this session;
+**[** and **]** pan artwork on narrow screens. **V** opens the dedicated viewer.
+See [ANSI.md](ANSI.md) for configuration, the pyans algorithm reference and
+the real BBS_ADS validation campaign.
+Press **Ctrl+U** to toggle the current conference for this session, including
+reading and replies. See [UTF8.md](UTF8.md) for configuration, Vim setup,
+terminal restoration, builds, tests and the SQLite worklist.
+On REPLY (Letters written by you), Ctrl+U switches the reply destination, or
+lets you choose a conference when queued replies have several destinations.
+
+Lists default to **All**: all conferences and both read and unread messages.
+Messages appear newest first by their header date/time; conferences appear by
+their latest message, with REPLY and personal collections grouped at the top.
+**Home** selects the first visible row and **End** the last visible row.
+Inside an open message, End still scrolls to the bottom of its text.
+In the normal message reader, **Left/Right** open the previous/next visible
+message and stop at either end of the list. **Esc** returns to the message list.
+These reader keys work with either `UseLynxNav` setting, including automatic
+ANSI graphics. The dedicated **V** viewer keeps its existing navigation.
+The defaults are `AreaMode: All`, `LetterMode: All`, `AreaSort: Latest`, and
+`LetterSort: Newest`. Use `AreaSort: Packet` for the original conference order;
+the existing message sort modes and the **L** view filters remain available.
+
+ * Blinking in the ANSI viewer, with PDCurses
+ * Resizable under Windows
+ * Workaround for some corrupt QWK packets
+ * Fixes for compatibility with modern compilers
+
+See the [HISTORY](HISTORY.md) file for other changes. See
+[INSTALL](INSTALL.md) for the installation procedure, and the man page
+(mm.1) for information on usage.
+
+For the local C/C++ source vector database and a review of the supplied
+development tools, see [tools/README.md](tools/README.md).
+
+
+What is MultiMail?
+------------------
+
+MultiMail is an offline mail packet reader for Unix/Linux, MS-DOS, OS/2,
+Windows, macOS, and other systems, using a curses-based interface. It
+supports the Blue Wave, QWK, OMEN, SOUP and OPX formats.
+
+MultiMail is free, open source software, distributed under the GNU
+General Public License.
 
 You can get the latest version at:
 
-   <https://wmcbrine.com/MultiMail/>
-
-See [INSTALL] for the installation procedure, and the [man page] for
-information on usage.
-
-
-Version 0.52 - 2019-04-01
--------------------------
-
-* Long To and From lines in QWKE replies
-* Blue Wave tear lines improved
-* Build and documentation cleanups
-
-See the [HISTORY] file for other changes.
-
-
-Downloads
----------
-
-* Source code
-    - [TAR]
-    - [ZIP]
-* MS-DOS
-    - [x86-32][dos] Also works under Windows 9x, etc.
-    - [x86-16][xt]
-* OS/2
-    - [x86-32 VIO][os2] Needs at least OS/2 2.0.
-* Windows
-    - [x86-32 console][w32] Needs 9x or later (tested through 10).
-    - [x86-64 console][w64] Only tested on Windows 10.
-* macOS
-    - [x86-64 Terminal][mac] Only tested on macOS 10.14.
-
-
-Mailing lists
--------------
-
-Join the MultiMail [announce] list and/or the [discussion] list.
-
-
-Other links
------------
-
-* [Screen shots]
-* Format specifications:
-    - [Blue Wave]
-    - [QWK] (including QWKE)
-    - [OMEN]
-    - [SOUP]
-* [GitHub Page]
-* [SourceForge Page]
+ http://wmcbrine.com/mmail/
 
 
 Credits
@@ -68,40 +62,9 @@ Credits
 
 MultiMail was originally developed under Linux by Kolossvary Tamas and
 Toth Istvan. John Zero was the maintainer for versions 0.2 through 0.6;
-since version 0.7, the maintainer is [William McBrine].
+since version 0.7, the maintainer is William McBrine <wmcbrine@gmail.com>.
 
 Additional code has been contributed by Peter Krefting, Mark D. Rejhon,
 Ingo Brueckl, Robert Vukovic, and Frederic Cambus.
 
-Bug reports and suggestions are noted in the [HISTORY] file.
-
-
-[gpl]: LEGAL.md
-[HISTORY]: HISTORY.md
-[INSTALL]: INSTALL.md
-[man page]: MANUAL.md
-
-[TAR]: https://github.com/wmcbrine/MultiMail/archive/refs/tags/0.52.tar.gz
-[ZIP]: https://github.com/wmcbrine/MultiMail/archive/refs/tags/0.52.zip
-
-[dos]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmdos052.zip
-[xt]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmxt052.zip
-[os2]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmos2052.zip
-[w32]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmwin052.zip
-[w64]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmw64052.zip
-[mac]: https://github.com/wmcbrine/MultiMail/releases/download/0.52/mmmac052.zip
-
-[Screen shots]: https://wmcbrine.com/mmail/snaps.html
-
-[Blue Wave]: https://wmcbrine.com/mmail/specs/bwdev300.html
-[QWK]: https://wmcbrine.com/mmail/specs/qwkspecs.html
-[OMEN]: https://wmcbrine.com/mmail/specs/omen-i.html
-[SOUP]: https://wmcbrine.com/mmail/specs/soup12.html
-
-[GitHub Page]: https://github.com/wmcbrine/MultiMail
-[SourceForge Page]: https://sourceforge.net/projects/multimail/
-
-[announce]: https://lists.sourceforge.net/lists/listinfo/multimail-announce
-[discussion]: https://lists.sourceforge.net/lists/listinfo/multimail-user
-
-[William McBrine]: https://wmcbrine.com/
+Bug reports and suggestions are noted in the [HISTORY](HISTORY.md) file.

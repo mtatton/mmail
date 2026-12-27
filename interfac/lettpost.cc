@@ -4,10 +4,58 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@tvnet.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
+#include <sstream>
+#include <iomanip>
+#include <limits.h>
+
+struct SplitReplyPart {
+    std::string filename, subject;
+    long length;
+    SplitReplyPart() : length(0) {}
+};
+
+static bool readDraft(const char *name, std::string &out)
+{
+    FILE *file = fopen(name, "rb");
+    if (!file) return false;
+    char buffer[4096]; size_t count;
+    out.clear();
+    while ((count = fread(buffer, 1, sizeof buffer, file)) != 0) out.append(buffer, count);
+    bool good = !ferror(file);
+    fclose(file);
+    return good;
+}
+
+static bool writeDraft(const char *name, const std::string &text)
+{
+    FILE *file = fopen(name, "wb");
+    if (!file) return false;
+    bool good = fwrite(text.data(), 1, text.size(), file) == text.size();
+    return fclose(file) == 0 && good;
+}
+
+static void copyHeader(char *destination, const char *source, size_t limit, bool utf8)
+{
+    std::string value = source ? source : "";
+    value = utf8 ? textcodec::prefix(textcodec::clean(value), limit) : value.substr(0, limit);
+    strcpy(destination, value.c_str());
+}
+
+static void draftError(const char *message, const char *filename)
+{
+    mm.resourceObject->retainDrafts();
+    ui->nonFatalError((std::string(message) + "; draft retained: " + filename).c_str());
+}
+
+static std::string draftAsset(const std::string &text, bool utf8)
+{
+    if (!utf8 || textcodec::valid(text)) return text;
+    return textcodec::to_utf8(text, isoConsole ? TextLatin1 : TextCP437);
+}
 
 void LetterWindow::set_Letter_Params(net_address &nm, const char *to)
 {
@@ -23,13 +71,14 @@ void LetterWindow::QuoteText(FILE *reply)
     bool inet = !(!(mm.areaList->getType() & INTERNET));
     const char *From = mm.letterList->getFrom();
 
-    int width = mm.res.getInt(QuoteWrapCols);
+    int width = mm.resourceObject->getInt(QuoteWrapCols);
     if ((width < 20) || (width > 80))
         width = 78;
     width -= inet ? 2 : 6;
 
     char c;
-    const char *s, *quotestr = mm.res.get(inet ? InetQuote : QuoteHead);
+    const char *s, *quotestr = mm.resourceObject->get(inet ? InetQuote :
+                                                      QuoteHead);
 
     // Format header:
 
@@ -61,7 +110,9 @@ void LetterWindow::QuoteText(FILE *reply)
                 s = "%";
             }
             if (s) {
-                strnzcpy(TMP, s, 80);
+                std::string value = mm.letterList->encoding() == TextUTF8 ?
+                    textcodec::prefix(textcodec::clean(s), 80) : std::string(s).substr(0, 80);
+                strcpy(TMP, value.c_str());
                 letterconv_in(TMP);
                 fputs(TMP, reply);
                 quotestr++;
@@ -72,7 +123,17 @@ void LetterWindow::QuoteText(FILE *reply)
 
     // Set quote initials if necessary:
 
-    if (!inet) {
+    if (!inet && mm.letterList->encoding() == TextUTF8) {
+        std::string name = textcodec::clean(From), initials;
+        bool word = true;
+        int count = 0;
+        for (size_t p = 0; p < name.size() && count < 3;) {
+            unsigned long c = textcodec::next(name, p);
+            if (c == ' ') word = true;
+            else if (word) { initials += textcodec::encode(c); word = false; count++; }
+        }
+        sprintf(TMP, " %s> ", initials.c_str());
+    } else if (!inet) {
         char initials[4];
 
         // Start off with the first two letters of the name
@@ -102,7 +163,7 @@ void LetterWindow::QuoteText(FILE *reply)
 
     // Output quoted text:
 
-    MakeChain(width, true);
+    MakeChain(width, true, true);
 
     for (i = 0; i < NumOfLines; i++) {
         Line *curr = linelist[i];
@@ -125,6 +186,8 @@ void LetterWindow::QuoteText(FILE *reply)
 int LetterWindow::HeaderLine(ShadowedWin &win, char *buf, int limit,
                              int pos, coltype color)
 {
+    win.setUtf8(mm.areaList->encoding() == TextUTF8);
+    if (mm.areaList->encoding() == TextUTF8) limit *= 4;
     areaconv_in(buf);
     int getit = win.getstring(pos, 8, buf, limit, color, color);
     areaconv_out(buf);
@@ -135,7 +198,7 @@ int LetterWindow::EnterHeader(char *FROM, char *TO, char *SUBJ, bool &privat)
 {
     static const char *noyes[] = { "No", "Yes" };
 
-    char NETADD[100];
+    char NETADD[1024];
     int result, current, maxitems = 2;
     bool end = false;
     bool hasNet = mm.areaList->isEmail();
@@ -143,7 +206,7 @@ int LetterWindow::EnterHeader(char *FROM, char *TO, char *SUBJ, bool &privat)
     bool hasTo = hasNews || mm.areaList->hasTo();
 
     if (hasNet) {
-        strnzcpy(NETADD, (const char *) NM, 99);
+        sprintf(NETADD, "%.99s", (const char *) NM);
         maxitems++;
     } else
         NM.isSet = false;
@@ -152,6 +215,7 @@ int LetterWindow::EnterHeader(char *FROM, char *TO, char *SUBJ, bool &privat)
         maxitems++;
 
     ShadowedWin rep_header(maxitems + 2, COLS - 4, (LINES / 2) - 3, C_LETEXT);
+    rep_header.setUtf8(mm.areaList->encoding() == TextUTF8);
 
     rep_header.put(1, 2, "From:");
     if (hasTo)
@@ -231,7 +295,7 @@ int LetterWindow::EnterHeader(char *FROM, char *TO, char *SUBJ, bool &privat)
             privat = true;
             break;
         case 3:
-            if (!ui.WarningWindow("Make letter private?", privat ? 0 : noyes))
+            if (!ui->WarningWindow("Make letter private?", privat ? 0 : noyes))
                 privat = !privat;
         }
     }
@@ -240,62 +304,70 @@ int LetterWindow::EnterHeader(char *FROM, char *TO, char *SUBJ, bool &privat)
 
 long LetterWindow::reconvert(const char *reply_filename)
 {
-    FILE *src, *dest;
-
-    char *outname = mytmpnam();
-    src = fopen(reply_filename, "rt");
-    dest = fopen(outname, "wt");
-
-    fseek(src, 0, SEEK_END);
-    long replen = ftell(src);
-    rewind(src);
-
-    char *body = new char[((replen > MAXBLOCK) ? MAXBLOCK : replen) + 1];
-
-    long totlen = replen;
-    replen = 0;
-    while (totlen > MAXBLOCK) {
-        long blklen = (long) fread(body, 1, MAXBLOCK, src);
-        body[blklen] = '\0';
-        areaconv_out(body);
-        replen += (long) fwrite(body, 1, blklen, dest);
-        totlen -= blklen;
+    std::string data;
+    if (!readDraft(reply_filename, data)) {
+        draftError("Cannot read draft", reply_filename);
+        return -1;
     }
-    totlen = (long) fread(body, 1, totlen, src);
-    fclose(src);
-
-    body[totlen] = '\0';
-    areaconv_out(body);
-    while (body[totlen - 1] == '\n')
-        totlen--;
-
-    replen += (long) fwrite(body, 1, totlen, dest);
-    fclose(dest);
-
-    delete[] body;
-
-    remove(reply_filename);
-    rename(outname, reply_filename);
-
-    delete[] outname;
-
-    return replen;
+    if (utf8Draft) {
+        if (data.compare(0, 3, "\xef\xbb\xbf") == 0) data.erase(0, 3);
+        if (!textcodec::valid(data)) {
+            draftError("Editor saved invalid UTF-8", reply_filename);
+            return -1;
+        }
+        std::string encoded;
+        if (!textcodec::from_utf8(data, mm.areaList->encoding(), encoded)) {
+            draftError("Destination encoding cannot represent this reply", reply_filename);
+            return -1;
+        }
+        data.swap(encoded);
+    } else if (!data.empty()) {
+        std::vector<char> buffer(data.begin(), data.end());
+        buffer.push_back(0);
+        areaconv_out(&buffer[0]);
+        data.assign(&buffer[0], data.size());
+    }
+    std::string normalized;
+    for (size_t i = 0; i < data.size(); i++) {
+        if (data[i] == '\r') {
+            normalized += '\n';
+            if (i + 1 < data.size() && data[i+1] == '\n') i++;
+        } else normalized += data[i];
+    }
+    while (!normalized.empty() && normalized[normalized.size()-1] == '\n')
+        normalized.erase(normalized.size()-1);
+    char *outname = mytmpnam(), *backup = mytmpnam();
+    bool written = writeDraft(outname, normalized);
+    if (!written || rename(reply_filename, backup)) {
+        remove(outname); delete[] outname; delete[] backup;
+        draftError("Cannot replace draft", reply_filename);
+        return -1;
+    }
+    if (rename(outname, reply_filename)) {
+        bool restored = rename(backup, reply_filename) == 0;
+        draftError("Cannot replace draft", restored ? reply_filename : backup);
+        remove(outname); delete[] outname; delete[] backup;
+        return -1;
+    }
+    remove(backup); delete[] outname; delete[] backup;
+    return normalized.size();
 }
 
 void LetterWindow::setToFrom(char key, char *TO, char *FROM)
 {
-    size_t maxlen = mm.areaList->maxToLen();
+    char format[32];
+    sprintf(format, "%%.%ds", mm.areaList->maxToLen() * (mm.areaList->encoding() == TextUTF8 ? 4 : 1));
 
     bool usealias = mm.areaList->getUseAlias();
     if (usealias) {
         const char *name = mm.packet->getAliasName();
-        strnzcpy(FROM, name ? name : "", maxlen);
+        sprintf(FROM, format, name ? name : "");
         if (!FROM[0])
             usealias = false;
     }
     if (!usealias) {
         const char *name = mm.packet->getLoginName();
-        strnzcpy(FROM, name ? name : "", maxlen);
+        sprintf(FROM, format, name ? name : "");
     }
 
     if (mm.areaList->isUsenet()) {
@@ -309,40 +381,43 @@ void LetterWindow::setToFrom(char key, char *TO, char *FROM)
         if (!newsgrps)
             newsgrps = mm.areaList->getDescription();
 
-        strnzcpy(TO, newsgrps, 512);
+        sprintf(TO, "%.512s", newsgrps);
     } else
         if (key == 'E')
             strcpy(TO, (To ? To : "All"));
         else
             if (mm.areaList->isInternet()) {
                 if (key == 'O') {
-                    strnzcpy(TO, fromName(mm.letterList->getTo()), maxlen);
+                    sprintf(TO, format, fromName(mm.letterList->getTo()));
                     NM = fromAddr(mm.letterList->getTo());
                 } else {
                     const char *rep = mm.letterList->getReply();
 
-                    strnzcpy(TO, mm.letterList->getFrom(), maxlen);
+                    sprintf(TO, format, mm.letterList->getFrom());
                     if (rep)
                         NM = fromAddr(rep);
                 }
             } else
-                strnzcpy(TO, (key == 'O') ? mm.letterList->getTo() :
-                         mm.letterList->getFrom(), maxlen);
+                sprintf(TO, format, (key == 'O') ? mm.letterList->getTo() :
+                        mm.letterList->getFrom());
+    if (mm.areaList->encoding() == TextUTF8) {
+        copyHeader(FROM, FROM, 2048, true);
+        copyHeader(TO, TO, 2048, true);
+    }
 }
 
 void LetterWindow::EnterLetter(int replyto_area, char key)
 {
     FILE *reply;
-    char FROM[74], TO[514], SUBJ[514];
+    char FROM[4096], TO[4096], SUBJ[4096];
     const char *orig_id;
-
-    mystat fileStat;
-    time_t oldtime;
 
     long replen, replyto_num;
     bool privat;
 
     mm.areaList->gotoArea(replyto_area);
+    bool sourceUtf8 = key != 'E' && mm.letterList->encoding() == TextUTF8;
+    utf8Draft = sourceUtf8 || mm.areaList->encoding() == TextUTF8;
 
     bool news = mm.areaList->isUsenet();
     bool inet = news || mm.areaList->isInternet();
@@ -357,9 +432,10 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
         const char *s = stripre(mm.letterList->getSubject());
         int len = strlen(s);
 
-        bool useRe = (inet || mm.res.getInt(ReOnReplies))
-                     && ((len + 4) <= mm.areaList->maxSubLen());
-        sprintf(SUBJ, useRe ? "Re: %.509s" : "%.512s", s);
+        int limit = mm.areaList->maxSubLen() * (mm.areaList->encoding() == TextUTF8 ? 4 : 1);
+        bool useRe = (inet || mm.resourceObject->getInt(ReOnReplies)) && ((len + 4) <= limit);
+        std::string subject = (useRe ? "Re: " : "") + std::string(s);
+        copyHeader(SUBJ, subject.c_str(), limit, mm.areaList->encoding() == TextUTF8);
     }
 
     privat = (key == 'E') ? false : mm.letterList->getPrivate();
@@ -368,8 +444,8 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
         NM.isSet = false;
         delete[] To;
         To = 0;
-        ui.areas.Select();
-        ui.redraw();
+        ui->areas.Select();
+        ui->redraw();
         return;
     }
 
@@ -383,6 +459,7 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
     // BODY
 
     char *reply_filename = mytmpnam();
+    if (utf8Draft && key == 'E') writeDraft(reply_filename, "");
 
     // Quote the old text
 
@@ -390,34 +467,36 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
         reply = fopen(reply_filename, "wt");
         QuoteText(reply);
         fclose(reply);
+        if (utf8Draft) {
+            std::string draft;
+            if (readDraft(reply_filename, draft))
+                writeDraft(reply_filename, sourceUtf8 ? textcodec::clean(draft) :
+                    textcodec::to_utf8(draft, isoConsole ? TextLatin1 : TextCP437));
+        }
     }
-    fileStat.init(reply_filename);
-    oldtime = fileStat.fdate();
-
     // Edit the reply
 
-    edit(reply_filename);
-    ui.areas.Select();
-    ui.redraw();
+    std::string beforeEditing;
+    readDraft(reply_filename, beforeEditing);
+    if (edit(reply_filename, utf8Draft)) {
+        ui->redraw();
+        draftError("Editor failed", reply_filename);
+        delete[] reply_filename;
+        return;
+    }
+    ui->areas.Select();
+    ui->redraw();
 
     // Check if modified
 
-    fileStat.init(reply_filename);
-    if (fileStat.fdate() == oldtime)
-        if (ui.WarningWindow("Cancel this letter?")) {
+    std::string afterEditing;
+    readDraft(reply_filename, afterEditing);
+    if (afterEditing == beforeEditing)
+        if (ui->WarningWindow("Cancel this letter?")) {
             remove(reply_filename);
-            ui.redraw();
+            ui->redraw();
             return;
         }
-
-    // Mark original as replied
-
-    if (key != 'E') {
-        int origatt = mm.letterList->getStatus();
-        mm.letterList->setStatus(origatt | MS_REPLIED);
-        if (!(origatt & MS_REPLIED))
-            ui.setAnyRead();
-    }
 
     reply = fopen(reply_filename, "at");
 
@@ -425,17 +504,20 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
 
     bool sigset = false;
 
-    const char *sg = mm.res.get(sigFile);
+    const char *sg = mm.resourceObject->get(sigFile);
     if (sg && *sg) {
         FILE *s = fopen(sg, "rt");
         if (s) {
             int c;
+            std::string signature;
 
             fputs(inet ? "\n-- \n" : "\n", reply);
             while ((c = fgetc(s)) != EOF)
                 if (c != '\r')
-                    fputc(c, reply);
+                    signature += char(c);
             fclose(s);
+            signature = draftAsset(signature, utf8Draft);
+            fwrite(signature.data(), 1, signature.size(), reply);
 
             sigset = true;
         }
@@ -443,11 +525,11 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
 
     // Tagline
 
-    bool useTag = mm.res.getInt(UseTaglines) &&
-                  ui.taglines.NumOfItems() && ui.Tagwin();
+    bool useTag = mm.resourceObject->getInt(UseTaglines) &&
+                  ui->taglines.NumOfItems() && ui->Tagwin();
     if (useTag)
         fprintf(reply, inet ? (sigset ? "\n%s\n" : "\n-- \n%s\n") :
-                "\n... %s\n", ui.taglines.getCurrent());
+                "\n... %s\n", draftAsset(ui->taglines.getCurrent(), utf8Draft).c_str());
     else
         if (!inet)
             fprintf(reply, " \n");
@@ -458,7 +540,7 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
         const char *tear = mm.areaList->getTear();
 
         if (tear)
-            fprintf(reply, "%s\n", tear);
+            fprintf(reply, "%s\n", draftAsset(tear, utf8Draft).c_str());
     }
 
     fclose(reply);
@@ -467,6 +549,12 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
 
     mm.areaList->gotoArea(replyto_area);
     replen = reconvert(reply_filename);
+    if (replen < 0) { delete[] reply_filename; return; }
+    if (key != 'E') {
+        int origatt = mm.letterList->getStatus();
+        mm.letterList->setStatus(origatt | MS_REPLIED);
+        if (!(origatt & MS_REPLIED)) ui->setAnyRead();
+    }
 
     mm.areaList->enterLetter(replyto_area, FROM, news ? "All" : TO,
         SUBJ, orig_id, news ? TO : 0, replyto_num, privat, NM,
@@ -478,9 +566,9 @@ void LetterWindow::EnterLetter(int replyto_area, char key)
     delete[] To;
     To = 0;
 
-    ui.areas.Select();
-    ui.setUnsaved();
-    ui.redraw();
+    ui->areas.Select();
+    ui->setUnsaved();
+    ui->redraw();
 }
 
 void LetterWindow::forward_header(FILE *fd, const char *FROM,
@@ -512,13 +600,13 @@ void LetterWindow::forward_header(FILE *fd, const char *FROM,
     for (j = from; j < items; j++)
         use[j] = !(!strcasecmp(org[j], head[j]));
 
-    ui.areas.Select();
+    ui->areas.Select();
 
     bool anyused = false;
 
     for (j = 0; j < items; j++)
         if (use[j]) {
-            p = strnzcpy(Header, head[j], 511);
+            p = Header + sprintf(Header, "%.511s", head[j]);
             if (((j == from) && mm.areaList->isEmail())
                 || ((j == to) && mm.areaList->isReplyArea()))
 
@@ -535,16 +623,17 @@ void LetterWindow::forward_header(FILE *fd, const char *FROM,
 void LetterWindow::EditLetter(bool forwarding)
 {
     FILE *reply;
-    char FROM[74], TO[514], SUBJ[514];
+    char FROM[4096], TO[4096], SUBJ[4096];
     long siz;
     int replyto_num, replyto_area;
     bool privat, newsflag = false;
 
     bool is_reply_area = (mm.areaList->getAreaNo() == REPLY_AREA);
+    bool sourceUtf8 = mm.letterList->encoding() == TextUTF8;
 
     NM = mm.letterList->getNetAddr();
 
-    replyto_area = ui.areaMenu();
+    replyto_area = ui->areaMenu();
     if (replyto_area == -1)
         return;
 
@@ -556,33 +645,34 @@ void LetterWindow::EditLetter(bool forwarding)
     char *msgid = strdupplus(mm.letterList->getMsgID());
 
     mm.areaList->gotoArea(replyto_area);
+    utf8Draft = sourceUtf8 || mm.areaList->encoding() == TextUTF8;
 
     if (forwarding) {
         if (mm.areaList->isEmail()) {
-            ui.areas.Select();
-            ui.addressbook();
+            ui->areas.Select();
+            ui->addressbook();
             mm.areaList->gotoArea(replyto_area);
         } else {
             NM.isSet = false;
             newsflag = mm.areaList->isUsenet();
         }
         setToFrom('E', TO, FROM);
-        strnzcpy(SUBJ, mm.letterList->getSubject(), 513);
+        sprintf(SUBJ, "%.513s", mm.letterList->getSubject());
         privat = false;
     } else {
         const char *newsgrps = mm.letterList->getNewsgrps();
         newsflag = !(!newsgrps);
 
-        strcpy(FROM, mm.letterList->getFrom());
-        strnzcpy(TO, newsflag ? newsgrps : mm.letterList->getTo(), 512);
-        strnzcpy(SUBJ, mm.letterList->getSubject(), 512);
+        copyHeader(FROM, mm.letterList->getFrom(), 2048, mm.areaList->encoding() == TextUTF8);
+        sprintf(TO, "%.512s", newsflag ? newsgrps : mm.letterList->getTo());
+        sprintf(SUBJ, "%.512s", mm.letterList->getSubject());
         privat = mm.letterList->getPrivate();
     }
 
     if (!EnterHeader(FROM, TO, SUBJ, privat)) {
         NM.isSet = false;
-        ui.areas.Select();
-        ui.redraw();
+        ui->areas.Select();
+        ui->redraw();
         return;
     }
 
@@ -603,26 +693,37 @@ void LetterWindow::EditLetter(bool forwarding)
         letterconv_in(body);
 
         // Can't use MakeChain here, or it will wrap the text; so:
-        if (!hidden)  // skip hidden lines at start
-            while (*body == 1) {
-                do {
-                    body++;
-                    offset++;
-                } while (*body && (*body != '\n'));
-                while (*body == '\n') {
-                    body++;
-                    offset++;
-                }
+        // Inspection is a display choice, including when re-editing/forwarding.
+        // Preserve the default draft behavior regardless of the X setting.
+        while (*body == 1) {
+            do {
+                body++;
+                offset++;
+            } while (*body && (*body != '\n'));
+            while (*body == '\n') {
+                body++;
+                offset++;
             }
+        }
 
-        fwrite(body, msgBody->getLength() - offset, 1, reply);
+        if (utf8Draft) {
+            std::string segment(body, msgBody->getLength() - offset);
+            segment = sourceUtf8 ? textcodec::clean(segment) : textcodec::to_utf8(segment, isoConsole ? TextLatin1 : TextCP437);
+            fwrite(segment.data(), 1, segment.size(), reply);
+        } else fwrite(body, msgBody->getLength() - offset, 1, reply);
 
         msgBody = msgBody->next;
     }
     fclose(reply);
 
-    edit(reply_filename);
+    if (edit(reply_filename, utf8Draft)) {
+        ui->redraw();
+        draftError("Editor failed", reply_filename);
+        delete[] reply_filename; delete[] msgid;
+        return;
+    }
     siz = reconvert(reply_filename);
+    if (siz < 0) { delete[] reply_filename; delete[] msgid; return; }
 
     if (!forwarding)
         mm.areaList->killLetter(mm.letterList->getAreaID(),
@@ -637,38 +738,39 @@ void LetterWindow::EditLetter(bool forwarding)
 
     if (is_reply_area) {
         mm.letterList->rrefresh();
-        ui.letters.ResetActive();
+        ui->letters.ResetActive();
     }
-    ui.areas.Select();
+    ui->areas.Select();
 
     NM.isSet = false;
 
-    ui.redraw();
-    ui.setUnsaved();
+    ui->redraw();
+    ui->setUnsaved();
 }
 
 bool LetterWindow::SplitLetter(int lines)
 {
-    static int eachmax = mm.res.getInt(MaxLines);
+    static int eachmax = mm.resourceObject->getInt(MaxLines);
 
     if (!lines) {
         char maxlinesA[55];
 
         sprintf(maxlinesA, "%d", eachmax);
-        if (!ui.savePrompt(
+        if (!ui->savePrompt(
             "Max lines per part? (WARNING: Split is not reversible!)",
             maxlinesA) || !sscanf(maxlinesA, "%d", &eachmax))
 
             return false;
     }
-    unsigned int maxlines = lines ? lines : eachmax;
-
-    if (maxlines < 20) {
-        ui.nonFatalError("Split at less than 20 lines not allowed");
+    int requested = lines ? lines : eachmax;
+    if (requested < 20) {
+        ui->nonFatalError("Split at less than 20 lines not allowed");
         return false;
     }
+    unsigned int maxlines = (unsigned int)requested;
 
-    MakeChain(80);
+    MakeChain(80, false, true);
+    if (NumOfLines <= 0) return false;
     unsigned int orglines = NumOfLines;
     unsigned int parts = (orglines - 1) / maxlines + 1;
 
@@ -680,52 +782,64 @@ bool LetterWindow::SplitLetter(int lines)
     int replyto_area = mm.letterList->getAreaID();
     int replyto_num = mm.letterList->getReplyTo();
 
-    char ORGSUBJ[514], *from, *to, *msgid, *newsgrps;
-
-    from = strdupplus(mm.letterList->getFrom());
-    to = strdupplus(mm.letterList->getTo());
-    msgid = replyto_num ? strdupplus(mm.letterList->getMsgID()) : 0;
-    newsgrps = strdupplus(mm.letterList->getNewsgrps());
-
-    strnzcpy(ORGSUBJ, mm.letterList->getSubject(), 510);
+    std::string subject = mm.letterList->getSubject();
+    bool unicode = mm.letterList->encoding() == TextUTF8;
+    std::vector<SplitReplyPart> prepared;
 
     unsigned int x = parts;
     unsigned int padsize = 1;
     while (x /= 10)
         padsize++;
 
-    bool privat = mm.letterList->getPrivate();
-
     unsigned int clines = 0;
-
-    mm.areaList->killLetter(replyto_area, mm.letterList->getMsgNum());
-
+    bool good = true;
     for (unsigned int partno = 1; partno <= parts; partno++) {
-        FILE *reply;
-        char SUBJ[514];
-
         char *reply_filename = mytmpnam();
-
+        SplitReplyPart part;
+        part.filename = reply_filename;
+        delete[] reply_filename;
+        std::ostringstream suffix;
+        suffix << " (" << std::setfill('0') << std::setw(padsize) << partno << '/' << parts << ')';
+        std::string tail = suffix.str();
+        size_t budget = 513 - tail.size();
+        part.subject = (unicode ? textcodec::prefix(textcodec::clean(subject), budget) : subject.substr(0, budget)) + tail;
+        prepared.push_back(part);
         unsigned int endline = (orglines > maxlines) ? maxlines: orglines;
-
-        unsigned long replen = 0;
-        reply = fopen(reply_filename, "wt");
+        long replen = 0;
+        FILE *reply = fopen(part.filename.c_str(), "wt");
+        if (!reply) { good = false; break; }
         for (unsigned int i = clines; i < (clines + endline); i++) {
+            if (linelist[i]->length >= (unsigned long)LONG_MAX ||
+                replen > LONG_MAX - (long)linelist[i]->length - 1) {
+                good = false;
+                break;
+            }
             linelist[i]->out(reply);
             replen += linelist[i]->length + 1;
         }
-        fclose(reply);
-
-        sprintf(SUBJ, "%.499s (%0*d/%d)", ORGSUBJ, padsize, partno, parts);
-
-        mm.areaList->enterLetter(replyto_area, from, to, SUBJ, msgid,
-            newsgrps, replyto_num, privat, NM, reply_filename, (long) replen);
-
-        delete[] reply_filename;
-
+        good = good && !ferror(reply);
+        if (fclose(reply)) good = false;
+        if (!good) break;
+        prepared.back().length = replen;
         clines += endline;
         orglines -= endline;
     }
+    if (!good) {
+        for (size_t i = 0; i < prepared.size(); ++i) remove(prepared[i].filename.c_str());
+        NM.isSet = false;
+        ui->nonFatalError("Could not prepare split files; original reply retained");
+        return false;
+    }
+
+    char *from = strdupplus(mm.letterList->getFrom());
+    char *to = strdupplus(mm.letterList->getTo());
+    char *msgid = replyto_num ? strdupplus(mm.letterList->getMsgID()) : 0;
+    char *newsgrps = strdupplus(mm.letterList->getNewsgrps());
+    bool privat = mm.letterList->getPrivate();
+    mm.areaList->killLetter(replyto_area, mm.letterList->getMsgNum());
+    for (size_t i = 0; i < prepared.size(); ++i)
+        mm.areaList->enterLetter(replyto_area, from, to, prepared[i].subject.c_str(), msgid,
+            newsgrps, replyto_num, privat, NM, prepared[i].filename.c_str(), prepared[i].length);
     delete[] newsgrps;
     delete[] msgid;
     delete[] to;
@@ -736,16 +850,16 @@ bool LetterWindow::SplitLetter(int lines)
     mm.letterList->rrefresh();
 
     if (!lines) {
-        ui.letters.ResetActive();
-        ui.areas.Select();
-        ui.setUnsaved();
+        ui->letters.ResetActive();
+        ui->areas.Select();
+        ui->setUnsaved();
     }
     return true;
 }
 
 void LetterWindow::GetTagline()
 {
-    ui.taglines.EnterTagline(tagline1);
+    ui->taglines.EnterTagline(tagline1);
     ReDraw();
 }
 
@@ -761,11 +875,11 @@ bool LetterWindow::EditOriginal()
     letter_list *old_list = mm.letterList;
     mm.areaList->gotoArea(REPLY_AREA);
     mm.areaList->getLetterList();
-    ui.areas.ResetActive();
+    ui->areas.ResetActive();
 
     bool found = mm.letterList->findReply(old_area, old_mnum);
 
-    if (found && ui.WarningWindow("A reply exists. Re-edit it?"))
+    if (found && ui->WarningWindow("A reply exists. Re-edit it?"))
         EditLetter(false);
     else
         found = false;
@@ -774,9 +888,9 @@ bool LetterWindow::EditOriginal()
     delete mm.letterList;
     mm.letterList = old_list;
     mm.areaList->gotoArea(orig_area);
-    ui.areas.ResetActive();
+    ui->areas.ResetActive();
     mm.letterList->gotoLetter(orig_mnum);
-    ui.letters.ResetActive();
+    ui->letters.ResetActive();
 
     return found;
 }
@@ -784,10 +898,10 @@ bool LetterWindow::EditOriginal()
 void LetterWindow::SplitAll(int lines)
 {
     letter_list *old_list = 0;
-    statetype state = ui.active();
+    statetype state = ui->active();
     bool list_is_active = (state == letter) || (state == letterlist);
 
-    ui.areas.Select();
+    ui->areas.Select();
     int orig_area = mm.areaList->getAreaNo();
 
     bool is_reply_area = (orig_area == REPLY_AREA) && list_is_active;
@@ -798,7 +912,7 @@ void LetterWindow::SplitAll(int lines)
 
         mm.areaList->gotoArea(REPLY_AREA);
         mm.areaList->getLetterList();
-        ui.areas.ResetActive();
+        ui->areas.ResetActive();
     }
 
     bool anysplit = false;
@@ -813,18 +927,18 @@ void LetterWindow::SplitAll(int lines)
     }
 
     if (is_reply_area)
-        ui.letters.ResetActive();
+        ui->letters.ResetActive();
     else {
         delete mm.letterList;
         if (list_is_active)
             mm.letterList = old_list;
     }
     mm.areaList->gotoArea(orig_area);
-    ui.areas.ResetActive();
+    ui->areas.ResetActive();
 
     if ((state == letter) && !is_reply_area)
         MakeChain(COLS);
 
     if (anysplit)
-        ui.nonFatalError("Some replies were split");
+        ui->nonFatalError("Some replies were split");
 }

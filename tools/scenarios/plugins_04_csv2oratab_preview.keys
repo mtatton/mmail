@@ -1,0 +1,59 @@
+# PLSQLWKS Plug-ins 4: install csv2oratab and preview a fixed local CSV file.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "ed as"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 3
+
+type "-- Dependency: python3 -m pip install 'plsqlwks[csv2oratab]'" 0.025
+key ENTER
+sleep 11
+type "-- Install: python3 -m plsqlwks plugin install plugins/packages/csv2oratab-0.1.0.plwgn" 0.025
+key ENTER
+sleep 12
+type "-- New plug-ins are enabled by default; restart PLSQLWKS after installation." 0.025
+key ENTER
+sleep 10
+type "-- Source preview is local-only and does not open a database session." 0.025
+key ENTER
+sleep 12
+
+key ALT_O
+wait "Commands"
+type "csv2oratab" 0.08
+wait "Import data with csv2oratab"
+sleep 10
+key ENTER
+wait "Select input file"
+wait "Directory: current working directory"
+sleep 10
+type "csv2oratab_demo.csv" 0.06
+wait "csv2oratab_demo.csv"
+sleep 10
+key ENTER
+
+wait "csv2oratab_demo.csv (64 bytes)"
+wait "[Raw]"
+wait "item_id,item_name,quantity"
+wait "2,Pencil,40"
+wait "3,Folder,8"
+sleep 28
+
+key TAB
+wait "[Parsed]"
+wait "Columns │ item_id │ item_name │ quantity"
+wait "Record 1 (line 2) │ item_id=1 │ item_name=Notebook │ quantity=12"
+wait "Record 3 (line 4) │ item_id=3 │ item_name=Folder │ quantity=8"
+sleep 38
+record_stop
+
+key ESC
+wait "csv2oratab TUI cancelled."
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

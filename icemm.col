@@ -1,0 +1,108 @@
+# --------------------------------------
+# Dark iCE - Cyan on Black theme for MultiMail
+# --------------------------------------
+# Black panels and message canvas, cyan text and white highlights.
+# Uses the classic color-file format; Bold brightens foreground colors.
+#
+# To activate, set this in your .mmailrc (mmail.rc on Windows):
+# ColorFile: /mnt/d/dev/mmail-0.51-utf8/icemm.col
+# UseColors: Yes
+# Transparency: No
+# BackFill: No gives a flat black backdrop instead of the checkerboard.
+#
+# All entries explicitly specify foreground, background and optional Bold.
+
+Version: 0.51
+
+# Background colors
+Main_Back: Cyan, Black
+Main_Border: Cyan, Black, Bold
+Main_BottSeparator: Cyan, Black, Bold
+
+# Bottom help window
+BottHelp_Descrip: Cyan, Black
+BottHelp_Keys: White, Black, Bold
+
+# Pop-up help
+Help_Border: Cyan, Black, Bold
+Help_Text: Cyan, Black
+
+# Welcome window (vanity plate)
+Welcome_Border: Cyan, Black, Bold
+Welcome_Header: White, Black, Bold
+Welcome_Text: Cyan, Black
+
+# Address book
+Address_Border: Cyan, Black, Bold
+Address_Descrip: Cyan, Black
+Address_List: Cyan, Black
+
+# Warning window
+Warn_Text: White, Black, Bold
+Warn_Keys: Cyan, Black, Bold
+
+# Letter window
+Letter_Text: Cyan, Black
+Letter_Quoted: Cyan, Black, Bold
+Letter_Tagline: Cyan, Black
+Letter_Tearline: Cyan, Black, Bold
+Letter_Hidden: Cyan, Black
+Letter_Origin: Cyan, Black
+Letter_Border: Cyan, Black, Bold
+
+# Letter header
+LH_Text: Cyan, Black
+LH_Msgnum: White, Black, Bold
+LH_From: Cyan, Black
+LH_To: Cyan, Black
+LH_Subject: White, Black, Bold
+LH_Date: Cyan, Black
+LH_FlagsHigh: Black, Cyan
+LH_Flags: Cyan, Black
+
+# Packet list
+Packet_Border: Cyan, Black, Bold
+Packet_Header: Cyan, Black, Bold
+Packet_List: Cyan, Black
+
+# Little area list
+LittleArea_Header: Cyan, Black, Bold
+LittleArea_List: Cyan, Black
+
+# Area list
+Area_Reply: Cyan, Black, Bold
+Area_List: Cyan, Black
+Area_InfoDescrip: Cyan, Black
+Area_InfoText: Cyan, Black
+Area_TopText: White, Black, Bold
+Area_Border: Cyan, Black, Bold
+Area_Header: Cyan, Black, Bold
+
+# Header editor
+HeadEdit_Text: Cyan, Black
+HeadEdit_Input1: Cyan, Black
+HeadEdit_Input2: White, Black, Bold
+
+# Save filename input
+Save_Border: Cyan, Black, Bold
+Save_Header: Cyan, Black
+Save_Input: White, Black, Bold
+
+# Letter list
+LettList_Text: Cyan, Black
+LettList_Personal: Cyan, Black, Bold
+LettList_Border: Cyan, Black, Bold
+LettList_TopText: White, Black, Bold
+LettList_Area: Cyan, Black, Bold
+LettList_Header: Cyan, Black
+
+# Taglines
+Tag_Border: Cyan, Black, Bold
+Tag_Text: Cyan, Black
+Tag_Keys: Cyan, Black, Bold
+Tag_Input1: Cyan, Black
+Tag_Input2: White, Black, Bold
+Tag_List: Cyan, Black
+
+# Shadows
+Shadow: Black, Black

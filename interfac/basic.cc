@@ -4,7 +4,7 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@tvnet.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -29,6 +29,7 @@ Win::~Win()
 
 void Win::init(int height, int width, int topline)
 {
+    utf8Mode = false;
     // All windows are centered horizontally.
 
     win = newwin(height, width, topline, (COLS - width) / 2);
@@ -73,11 +74,6 @@ void Win::put(int y, int x, wchar_t z)
 
     mvwaddwstr(win, y, x, tmp);
 }
-
-void Win::put(int y, int x, cchar_t *z)
-{
-    mvwadd_wch(win, y, x, z);
-}
 #endif
 
 void Win::put(int y, int x, const chtype *z, int len)
@@ -93,6 +89,11 @@ void Win::put(int y, int x, const chtype *z, int len)
 
 int Win::put(int y, int x, const char *z, int len)
 {
+    if (utf8Mode) {
+        std::string value(z);
+        if (len >= 0) value = textcodec::prefix(value, len);
+        return putUtf8(y, x, value);
+    }
     // Formerly just mvwaddstr() -- this ensures printing of (most)
     // characters outside the ASCII range, instead of control codes.
 
@@ -103,7 +104,7 @@ int Win::put(int y, int x, const char *z, int len)
     if ((-1 == len) || (len > limit))
         len = limit;
 
-    for (; *z && (counter < len); z++) {
+    for (; (counter < len) && *z; z++) {
         z2 = ((unsigned char) *z);
         switch (z2) {
 #ifndef ALLCHARSOK        // unprintable control codes
@@ -141,11 +142,32 @@ int Win::put(int y, int x, const char *z, int len)
             else
                 z2 |= A_ALTCHARSET;
         }
+#ifdef MM_WIDE
+        if (!isoConsole && (z2 & 255) >= 128)
+            z2 = textcodec::byte_to_unicode((unsigned char)z2, TextCP437);
+#endif
         buffer[counter++] = z2 | curratt;
     }
     mvwaddchnstr(win, y, x, buffer, counter);
 
     return counter;
+}
+
+int Win::putUtf8(int y, int x, const std::string &value, int limit)
+{
+    int available = getmaxx(win) - x;
+    if (limit < 0 || limit > available) limit = available;
+    std::string clipped = textcodec::columns(value, limit);
+#ifdef MM_WIDE
+    std::wstring converted = textcodec::wide(clipped);
+    mvwaddwstr(win, y, x, converted.c_str());
+#else
+    std::string converted;
+    if (!textcodec::from_utf8(clipped, isoConsole ? TextLatin1 : TextCP437, converted))
+        converted.assign(textcodec::width(clipped), '?');
+    mvwaddnstr(win, y, x, converted.c_str(), limit);
+#endif
+    return textcodec::width(clipped);
 }
 
 int Win::attrib(chtype z)
@@ -279,7 +301,7 @@ ShadowedWin::ShadowedWin(int height, int width, int topline, coltype backg,
     WINDOW *&newscr = stdscr;
 #  endif
 # endif
-    int xlimit = 2 + (ui.active() != letter);
+    int xlimit = 2 + (ui->active() != letter);
     int firstcol = (COLS - width) / 2;
 
     while ((width + firstcol) > (COLS - xlimit))
@@ -341,6 +363,7 @@ void ShadowedWin::touch()
 int ShadowedWin::getstring(int y, int x, char *string, int maxlen,
                            coltype bg_color, coltype fg_color)
 {
+    if (utf8Mode) return getUtf8String(y, x, string, maxlen, bg_color, fg_color);
     int i, j, offset, end, c;
     char *tmp = new char[maxlen + 1];
 
@@ -413,15 +436,16 @@ int ShadowedWin::getstring(int y, int x, char *string, int maxlen,
             if ((i < maxlen) && tmp[i])
                 i++;
             break;
-        case MM_BACKSP:
-            if (!i)
-                break;
-            i--;
         case 127:
         case MM_DEL:    // Delete key
-            for (j = i; j < maxlen; j++)
-                tmp[j] = tmp[j + 1];
-            tmp[maxlen] = '\0';
+            if (tmp[i])
+                memmove(tmp + i, tmp + i + 1, strlen(tmp + i));
+            break;
+        case MM_BACKSP:
+            if (i > 0) {
+                memmove(tmp + i - 1, tmp + i, strlen(tmp + i) + 1);
+                i--;
+            }
             break;
         case MM_HOME:
             i = 0;
@@ -477,11 +501,86 @@ int ShadowedWin::getstring(int y, int x, char *string, int maxlen,
     return end - 1;
 }
 
+int ShadowedWin::getUtf8String(int y, int x, char *value, int maxbytes,
+                               coltype background, coltype foreground)
+{
+    std::string content = textcodec::prefix(textcodec::clean(value), maxbytes);
+    size_t cursor = content.size(), offset = 0;
+    bool first = true;
+#if defined(MM_WIDE) && defined(__WIN32__)
+    unsigned long highSurrogate = 0;
+#endif
+    int result = 0, visible = getmaxx(win) - x - 1;
+    cursor_on();
+    for (;;) {
+        while (offset < cursor && textcodec::width(content.substr(offset, cursor - offset)) >= visible)
+            textcodec::next(content, offset);
+        if (cursor < offset) offset = cursor;
+        attrib(background);
+        mvwhline(win, y, x, ' ', visible);
+        attrib(foreground);
+        putUtf8(y, x, content.substr(offset), visible);
+        wmove(win, y, x + textcodec::width(content.substr(offset, cursor - offset)));
+        update();
+        int key;
+        bool special = false;
+#ifdef MM_WIDE
+        wint_t input;
+        int state = wget_wch(win, &input);
+        if (state == ERR) continue;
+        special = state == KEY_CODE_YES;
+        key = int(input);
+#if defined(__WIN32__)
+        if (!special && key >= 0xd800 && key <= 0xdbff) {
+            highSurrogate = key;
+            continue;
+        }
+        if (!special && key >= 0xdc00 && key <= 0xdfff && highSurrogate)
+            key = 0x10000 + ((highSurrogate - 0xd800) << 10) + key - 0xdc00;
+        highSurrogate = 0;
+#endif
+#else
+        key = inkey();
+        if (key == ERR) continue;
+        special = key >= KEY_MIN;
+#endif
+        if (key == 27) break;
+        if (key == '\n' || key == '\r' || (special && key == KEY_ENTER) || key == '\t') { result = 1; break; }
+        if (special && key == KEY_UP) { result = 2; break; }
+        if (special && key == KEY_DOWN) { result = 3; break; }
+        if ((special && (key == KEY_LEFT || key == KEY_BACKSPACE)) || key == 8 || key == 127) {
+            if (cursor) {
+                size_t previous = cursor - 1;
+                while (previous && (((unsigned char)content[previous] & 0xc0) == 0x80)) previous--;
+                if (!(special && key == KEY_LEFT)) content.erase(previous, cursor - previous);
+                cursor = previous;
+            }
+        } else if (special && key == KEY_RIGHT) {
+            if (cursor < content.size()) textcodec::next(content, cursor);
+        } else if (special && key == KEY_HOME) cursor = 0;
+        else if (special && key == KEY_END) cursor = content.size();
+        else if (special && key == KEY_DC) {
+            size_t end = cursor;
+            if (end < content.size()) { textcodec::next(content, end); content.erase(cursor, end - cursor); }
+        } else if (!special && key >= 32 && key <= 0x10ffff) {
+            if (first) { content.clear(); cursor = offset = 0; }
+            std::string encoded = textcodec::encode(key);
+            if (content.size() + encoded.size() <= (size_t)maxbytes) {
+                content.insert(cursor, encoded); cursor += encoded.size();
+            }
+        }
+        first = false;
+    }
+    if (result) strcpy(value, content.c_str());
+    cursor_off();
+    return result;
+}
+
 InfoWin::InfoWin(int height, int width, int topline, coltype backg,
                  const char *title, coltype titleAttrib, int bottx, int topx) :
     ShadowedWin(height, width, topline, backg, title, titleAttrib)
 {
-    lineBuf = new char[COLS];
+    lineBuf = new char[4 * COLS + 1];
     info = new Win(height - bottx, width - 2, topline + topx, backg);
 }
 
@@ -529,7 +628,7 @@ ListWindow::ListWindow()
 {
     position = active = 0;
     oldPos = oldActive = oldHigh = -100;
-    lynxNav = mm.res.getInt(UseLynxNav);
+    lynxNav = mm.resourceObject->getInt(UseLynxNav);
 }
 
 ListWindow::~ListWindow()
@@ -583,6 +682,15 @@ void ListWindow::Draw()
     int i, j, limit = NumOfItems();
 
     checkPos(limit);
+
+    // Deleting the final reply briefly rebuilds an empty message window
+    // before returning to the area list. There is no header to paint.
+    if (!limit) {
+        oldPos = position;
+        oldActive = active;
+        list->irefresh();
+        return;
+    }
 
     // Highlight bar:
 
@@ -698,7 +806,7 @@ searchret ListWindow::search(const char *item, int mode)
     int limit = NumOfItems();
     searchret found = False;
 
-    statetype orgstate = ui.active();
+    statetype orgstate = ui->active();
     for (int x = active + 1; (x < limit) && (found == False); x++) {
         if (list->keypressed() == 27) {
             found = Abort;
@@ -707,7 +815,7 @@ searchret ListWindow::search(const char *item, int mode)
         found = oneSearch(x, item, mode);
         if (found == True) {
             active = x;
-            if (ui.active() == orgstate)
+            if (ui->active() == orgstate)
                 Draw();
         }
     }
@@ -762,7 +870,7 @@ bool ListWindow::KeyHandle(int key)
                             active = position + mm_mouse_event.y;
                             if (select) {
                                 draw = false;
-                                end = ui.select();
+                                end = ui->select();
                             }
                         }
             }
@@ -772,7 +880,7 @@ bool ListWindow::KeyHandle(int key)
     case MM_LEFT:
         if (lynxNav) {
             draw = false;
-            end = ui.back();
+            end = ui->back();
             break;
         }
     case MM_MINUS:
@@ -781,7 +889,7 @@ bool ListWindow::KeyHandle(int key)
     case MM_RIGHT:
         if (lynxNav) {
             draw = false;
-            end = ui.select();
+            end = ui->select();
             break;
         }
     case '\t':
@@ -816,10 +924,10 @@ bool ListWindow::KeyHandle(int key)
             char item[80];
             *item = '\0';
 
-            if (ui.savePrompt("Filter on:", item))
+            if (ui->savePrompt("Filter on:", item))
                 setFilter(item);
         }
-        ui.redraw();
+        ui->redraw();
         break;
     default:
         draw = false;

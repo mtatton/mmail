@@ -3,7 +3,7 @@
  * area list
 
  Copyright 1996-1997 Kolossvary Tamas <thomas@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -92,7 +92,7 @@ bool LittleAreaListWindow::extrakeys(int key)
         Select();
         if (mm.areaList->getType() & (COLLECTION | READONLY)) {
             areanum = -1;
-            ui.nonFatalError("Cannot reply there");
+            ui->nonFatalError("Cannot reply there");
         } else
             areanum = mm.areaList->getAreaNo();
         break;
@@ -101,14 +101,14 @@ bool LittleAreaListWindow::extrakeys(int key)
         {
             int x = mm.areaList->getAreaNo();
 
-            ui.areas.Select();
+            ui->areas.Select();
             mm.areaList->relist();
-            ui.areas.ResetActive();
+            ui->areas.ResetActive();
 
             mm.areaList->gotoArea(x);
             active = mm.areaList->getActive() - disp;
         }
-        ui.redraw();
+        ui->redraw();
     }
     return false;
 }
@@ -128,6 +128,18 @@ void AreaListWindow::FirstUnread()
     mm.areaList->updatePers();
 
     position = active = 0;
+    if (mm.resourceObject->getInt(AreaSort)) {
+        for (i = 0; i < NumOfItems(); ++i) {
+            mm.areaList->gotoActive(i);
+            if (!(mm.areaList->getType() & (COLLECTION | REPLYAREA)) &&
+                mm.areaList->getNoOfLetters()) {
+                active = i;
+                return;
+            }
+        }
+        mm.areaList->gotoActive(0);
+        return;
+    }
     for (i = 0; i < NumOfItems(); i++) {
         mm.areaList->gotoActive(i);
         if (!mm.areaList->getNoOfUnread())
@@ -161,7 +173,7 @@ void AreaListWindow::oneLine(int i)
     unsigned long attrib = mm.areaList->getType();
 
     if (position + i == active) {
-        p = strnzcpy(p, mm.areaList->getAreaType(), 20);
+        p += sprintf(p, "%.20s", mm.areaList->getAreaType());
 
         if (mm.areaList->isNetmail())
             p += sprintf(p, ", Netmail");
@@ -181,9 +193,24 @@ void AreaListWindow::oneLine(int i)
             if (attrib & PERSALL)
                 p += sprintf(p, ", Pers+All");
 
-        int q = ((list_max_x >> 1) - 8) - (p - list->lineBuf);
-        while (--q > 0)
-            sprintf(p++, " ");
+        std::vector<int> targets = mm.areaList->utf8Targets(mm.areaList->getAreaNo());
+        const char *mode = "";
+        if (!targets.empty()) {
+            size_t unicode = 0;
+            for (size_t n = 0; n < targets.size(); ++n)
+                if (mm.areaList->encoding(targets[n]) == TextUTF8) ++unicode;
+            mode = !unicode ? " [Legacy]" : unicode == targets.size() ? " [UTF-8]" : " [Mixed]";
+        }
+
+        // Keep the type field inside its column and erase a longer prior label.
+        int fieldwidth = ((list_max_x - 2) >> 1) - 8;
+        int used = p - list->lineBuf;
+        int typelen = fieldwidth - strlen(mode);
+        if (used > typelen) used = typelen;
+        memcpy(list->lineBuf + used, mode, strlen(mode));
+        used += strlen(mode);
+        memset(list->lineBuf + used, ' ', fieldwidth - used);
+        list->lineBuf[fieldwidth] = 0;
         p = list->lineBuf;
 
         list->attrib(C_ALINFOTEXT2);
@@ -234,12 +261,12 @@ searchret AreaListWindow::oneSearch(int x, const char *item, int mode)
         mm.areaList->getLetterList();
         mm.letterList->setMode(-1);
         mm.letterList->relist();
-        ui.changestate(letterlist);
-        ui.letters.setActive(-1);
-        retval = ui.letters.search(item, mode);
+        ui->changestate(letterlist);
+        ui->letters.setActive(-1);
+        retval = ui->letters.search(item, mode);
         if (retval != True) {
             active = oldactive;
-            ui.changestate(arealist);
+            ui->changestate(arealist);
             delete mm.letterList;
         }
     }
@@ -270,6 +297,7 @@ void AreaListWindow::MakeActive()
     mm.areaList->relist();
 
     const char *bb = mm.packet->getBBSName();
+    ResetActive();
     const char *sy = mm.packet->getSysOpName();
     const char *bp = mm.packet->getBBSProg();
     const char *dp = mm.packet->getDoorProg();
@@ -277,7 +305,7 @@ void AreaListWindow::MakeActive()
     hasSys = bb && *bb;
     bool hasProg = (bp && *bp) || (dp && *dp);
 
-    list_max_y = LINES - (mm.res.getInt(ExpertMode) ? 11 : 15)
+    list_max_y = LINES - (mm.resourceObject->getInt(ExpertMode) ? 11 : 15)
                  + !hasSys + !hasProg;
     list_max_x = COLS - 6;
     top_offset = 2;
@@ -285,7 +313,7 @@ void AreaListWindow::MakeActive()
     const char *filter = mm.areaList->getFilter();
 
     char *p = tmp + sprintf(tmp, "%.20s | %s Areas",
-                            mm.res.get(PacketName),
+                            mm.resourceObject->get(PacketName),
                             almodes[mm.areaList->getMode()]);
 
     if (NumOfItems() > list_max_y)
@@ -401,12 +429,12 @@ bool AreaListWindow::extrakeys(int key)
     case 'E':
         if (!(mm.areaList->getType() & (COLLECTION | READONLY))) {
             if ((5 == key) || mm.areaList->isEmail()) {
-                ui.addressbook();
+                ui->addressbook();
                 Select();
             }
-            ui.letterwindow.EnterLetter(mm.areaList->getAreaNo(), 'E');
+            ui->letterwindow.EnterLetter(mm.areaList->getAreaNo(), 'E');
         } else
-            ui.nonFatalError("Cannot reply there");
+            ui->nonFatalError("Cannot reply there");
         break;
 #ifdef USE_MOUSE
     case MM_MOUSE:
@@ -421,7 +449,7 @@ bool AreaListWindow::extrakeys(int key)
     case 'L':
         mm.areaList->relist();
         ResetActive();
-        ui.redraw();
+        ui->redraw();
         break;
     case 'S':
     case MM_INS:
@@ -436,11 +464,11 @@ bool AreaListWindow::extrakeys(int key)
             default:
                 mm.areaList->Drop();
             }
-            ui.setUnsavedNoAuto();
+            ui->setUnsavedNoAuto();
             Move(KEY_DOWN);
             Draw();
         } else
-            ui.nonFatalError("Offline config is unavailable");
+            ui->nonFatalError("Offline config is unavailable");
     }
     return end;
 }

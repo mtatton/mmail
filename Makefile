@@ -9,9 +9,9 @@ isrc = interfac
 # is for any post-processing that needs doing.
 
 ifeq ($(DEBUG),Y)
-	OPTS = -g -Wall -pedantic
+	OPTS = -g -Wall -Wextra -pedantic -Wno-char-subscripts
 else
-	OPTS = -O2 -Wall -pedantic
+	OPTS = -O2 -Wall -pedantic -Wno-char-subscripts
 	POST = strip mm$(E)
 endif
 
@@ -23,34 +23,36 @@ PREFIX = /usr/local
 #--------------------------------------------------------------
 # Defaults are for the standard curses setup:
 
-# CURS_DIR specifies the directory with curses.h, if it's not in the
-# include path. LIBS lists any "extra" libraries that need to be linked
-# in, including the curses library. RM is the Delete command ("rm" or
-# "del", as appropriate), and SEP is the separator for multi-statement
-# lines... some systems require ";", while others need "&&".
+# CURS_DIR specifies the directory with your curses header file, if it's
+# not /usr/include/curses.h. CURS_LIB specifies the directory where the
+# curses libraries can be found, if they're not in the standard search
+# path. LIBS lists any "extra" libraries that need to be linked in. RM
+# is the Delete command ("rm" or "del", as appropriate), and SEP is the
+# separator for multi-statement lines... some systems require ";", while
+# others need "&&".
 
 ifeq ($(OS),Windows_NT)
 	CURS_DIR = /pdcurses
-	LIBS = $(CURS_DIR)/wincon/pdcurses.a
+	CURS_LIB = .
+	LIBS = /pdcurses/wincon/pdcurses.a
 	RM = del
 	SEP = &&
 	E = .exe
-	BUILD = $(CXX) -static
 else
 	CURS_DIR = .
-	LIBS = -lcurses
+	CURS_LIB = .
+	LIBS = -lncursesw
 	RM = rm -f
 	SEP = ;
 	E =
-	BUILD = $(CXX)
 endif
 
 #--------------------------------------------------------------
 # With PDCurses for X11:
 
 ifeq ($(SYS),X11)
-	CURS_DIR = $(shell xcurses-config --cflags | cut -c 3-)
-	LIBS = $(shell xcurses-config --libs)
+	CURS_DIR = /usr/local/include/xcurses
+	LIBS = -lXCurses
 endif
 
 #--------------------------------------------------------------
@@ -58,7 +60,8 @@ endif
 
 ifeq ($(SYS),SDL)
 	CURS_DIR = /Users/wmcbrine/pdsrc/PDCurses
-	LIBS = $(CURS_DIR)/sdl2/pdcurses.a $(shell sdl2-config --libs)
+	CURS_LIB = /Users/wmcbrine/pdsrc/PDCurses/sdl2
+	LIBS = -lpdcurses `sdl2-config --libs`
 endif
 
 #--------------------------------------------------------------
@@ -66,7 +69,8 @@ endif
 
 ifeq ($(SYS),DOS)
 	CURS_DIR = /pdcurses
-	LIBS = $(CURS_DIR)/dos/pdcurses.a
+	CURS_LIB = .
+	LIBS = /pdcurses/dos/pdcurses.a
 	RM = del
 	SEP = ;
 	E = .exe
@@ -75,14 +79,23 @@ ifeq ($(SYS),DOS)
 endif
 
 HELPDIR = $(PREFIX)/man/man1
+CPPFLAGS = $(OPTS) -I$(CURS_DIR)
+ifneq ($(OS),Windows_NT)
+ifneq ($(WIDE),N)
+CPPFLAGS += -DMM_WIDE -D_XOPEN_SOURCE_EXTENDED
+else
+CURS_DIR = .
+LIBS = -lcurses
+endif
+endif
 O = o
 
 .SUFFIXES: .cc
 .PHONY: clean dep install
 
-all:	mm$(E) mm.1
+all:	mm$(E)
 
-MOBJS = misc.o resource.o mmail.o filelist.o netadd.o area.o letter.o \
+MOBJS = ans.o textcodec.o misc.o resource.o mmail.o driverl.o filelist.o area.o letter.o \
 read.o compress.o pktbase.o bw.o qwk.o omen.o soup.o opx.o
 
 IOBJS = mmcolor.o mysystem.o isoconv.o basic.o interfac.o packet.o \
@@ -90,28 +103,27 @@ arealist.o letterl.o letterw.o lettpost.o ansiview.o addrbook.o \
 tagline.o help.o main.o
 
 $(MOBJS) : %.o: $(msrc)/%.cc
-	$(CXX) $(OPTS) -c $<
+	$(CXX) $(CPPFLAGS) -c $<
 
 $(IOBJS) : %.o: $(isrc)/%.cc
-	$(CXX) $(OPTS) -I$(CURS_DIR) -c $<
+	$(CXX) $(CPPFLAGS) -c $<
 
 mm$(E):	$(MOBJS) $(IOBJS)
-	$(BUILD) -o mm$(E) $(MOBJS) $(IOBJS) $(LIBS)
+	$(CXX) -o mm$(E) $(MOBJS) $(IOBJS) -L$(CURS_LIB) $(LIBS)
 	$(POST)
-
-mm.1:	MANUAL.md
-	md2man-roff MANUAL.md > mm.1
 
 dep:
 	$(CXX) -MM $(msrc)/*.cc | sed s/"\.o"/"\.\$$(O)"/ > depend
 	$(CXX) -I$(CURS_DIR) -MM $(isrc)/*.cc | sed s/"\.o"/"\.\$$(O)"/ >> depend
 
 clean:
-	$(RM) *.o
+	$(RM) *.o *.obj
 	$(RM) mm$(E)
 
 install::
 	install -c -s mm $(PREFIX)/bin
 	install -c -m 644 mm.1 $(HELPDIR)
+	$(RM) $(HELPDIR)/mmail.1
+	ln $(HELPDIR)/mm.1 $(HELPDIR)/mmail.1
 
 include depend

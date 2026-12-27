@@ -1,0 +1,98 @@
+# Lesson 2: demonstrate privacy-safe SQL expressions using fixed literals.
+# Connection output is intentionally consumed before the recording begins.
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 1
+
+type "-- 1/5: A trigonometric expression computes pi from a fixed value." 0.025
+key ENTER
+type "select acos(-1) as pi from dual;" 0.025
+sleep 0.75
+key F5
+wait "3.141592"
+sleep 2
+
+key CTRL_T
+wait "New tab"
+type "-- 2/5: Text functions measure a phrase and inspect a character code." 0.025
+key ENTER
+type "select" 0.025
+key ENTER
+type "    length('Brighten the corner where you are.') as motto_length," 0.025
+key ENTER
+type "    ascii('J') as ascii_j" 0.025
+key ENTER
+type "from dual;" 0.025
+sleep 0.75
+key F5
+wait "MOTTO_LENGTH"
+sleep 2
+
+key CTRL_T
+wait "New tab"
+type "-- 3/5: TRIM removes a chosen character from selected ends." 0.025
+key ENTER
+type "select" 0.025
+key ENTER
+type "    trim(leading '.' from '.....Hi there!.....') as leading_trim," 0.025
+key ENTER
+type "    trim(trailing '.' from '.....Hi there!.....') as trailing_trim," 0.025
+key ENTER
+type "    trim(both '.' from '.....Hi there!.....') as both_trim" 0.025
+key ENTER
+type "from dual;" 0.025
+sleep 0.75
+key F5
+wait "LEADING_TRIM"
+sleep 2
+
+key CTRL_T
+wait "New tab"
+type "-- 4/5: UNISTR turns a Unicode escape into readable text." 0.025
+key ENTER
+type "select unistr('The symbol \20AC is the Euro.') as unicode_text" 0.025
+key ENTER
+type "from dual;" 0.025
+sleep 0.75
+key F5
+wait "€"
+sleep 2
+
+key CTRL_T
+wait "New tab"
+type "-- 5/5: Timestamp subtraction returns an elapsed interval." 0.025
+key ENTER
+type "select" 0.025
+key ENTER
+type "    timestamp '2005-03-25 15:50:00.00'" 0.025
+key ENTER
+type "      - timestamp '2005-03-22 06:11:00.00' as trip_length" 0.025
+key ENTER
+type "from dual;" 0.025
+sleep 0.75
+key F5
+wait "TRIP_LENGTH"
+sleep 3
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER
+sleep 0.25
+text "n"
+key ENTER
+sleep 0.25
+text "n"
+key ENTER
+sleep 0.25
+text "n"
+key ENTER
+sleep 0.25
+text "n"
+key ENTER

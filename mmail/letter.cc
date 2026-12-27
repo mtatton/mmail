@@ -3,10 +3,22 @@
  * letter_header and letter_list
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "mmail.h"
+#include <algorithm>
+
+namespace {
+struct NewestLetter {
+    letter_header **headers;
+    explicit NewestLetter(letter_header **h) : headers(h) {}
+    bool operator()(int a, int b) const {
+        double x = headers[a]->getDateKey(), y = headers[b]->getDateKey();
+        return x != y ? x > y : headers[a]->getPacketOrder() < headers[b]->getPacketOrder();
+    }
+};
+}
 
 int lsorttype;  // Outside the classes because it needs to be accessible
                 // by lettercomp(), which is outside because it needs to
@@ -91,7 +103,7 @@ bool letter_body::isHidden()
 // Letter header methods
 // -----------------------------------------------------------------
 
-letter_header::letter_header(const char *subjectA,
+letter_header::letter_header(mmail *mmA, const char *subjectA,
     const char *toA, const char *fromA, const char *dateA,
     const char *msgidA, long replyToA, int LetterIDA, long msgNumA,
     int AreaIDA, bool privatA, int lengthA, specific_driver *driverA,
@@ -101,9 +113,11 @@ letter_header::letter_header(const char *subjectA,
     length(lengthA), msgNum(msgNumA), netAddr(netAddrA), charset(charsetA),
     qpenc(qpencA)
 {
-    readO = mm.getReadObject(driver);
+    owner = mmA;
+    dl = mmA->driverList;
+    readO = dl->getReadObject(driver);
 
-    const char *cset = mm.res.get(outCharset);
+    const char *cset = mmA->resourceObject->get(outCharset);
 
     subject = strdupblank(subjectA);
     headdec(subjectA, cset, subject);
@@ -115,13 +129,20 @@ letter_header::letter_header(const char *subjectA,
     headdec(fromA, cset, from);
 
     date = strdupplus(dateA);
+    dateKey = messageDate(date);
+    packetOrder = LetterIDA;
     msgid = strdupplus(msgidA);
     newsgrps = strdupplus(newsgrpsA);
     follow = strdupplus(followA);
     reply = strdupplus(replyA);
 
-    const char *login = mm.packet->getLoginName();
-    const char *alias = mm.packet->getAliasName();
+    updatePersonal();
+}
+
+void letter_header::updatePersonal()
+{
+    const char *login = owner->packet->getLoginName();
+    const char *alias = owner->packet->getAliasName();
 
     persto = ((login && *login && !strcasecmp(to, login)) ||
               (alias && *alias && !strcasecmp(to, alias)));
@@ -151,18 +172,23 @@ void letter_header::changeTo(const char *newto)
 {
     delete[] to;
     to = strdupplus(newto);
+    updatePersonal();
 }
 
 void letter_header::changeFrom(const char *newfrom)
 {
     delete[] from;
     from = strdupplus(newfrom);
+    updatePersonal();
 }
 
 void letter_header::changeDate(const char *newdate)
 {
     delete[] date;
     date = strdupplus(newdate);
+    dateKey = messageDate(date);
+    if (owner->areaList && driver == dl->getDriver(getAreaID()))
+        owner->areaList->noteDate(getAreaID(), LetterID, dateKey);
 }
 
 void letter_header::changeMsgID(const char *newmsgid)
@@ -241,7 +267,7 @@ int letter_header::getLetterID() const
 
 int letter_header::getAreaID() const
 {
-    return AreaID + mm.getOffset(driver);
+    return AreaID + dl->getOffset(driver);
 }
 
 bool letter_header::getPrivate() const
@@ -252,6 +278,11 @@ bool letter_header::getPrivate() const
 letter_body *letter_header::getBody()
 {
     return driver->getBody(*this);
+}
+
+void letter_header::refreshHeader()
+{
+    driver->refreshHeader(*this);
 }
 
 int letter_header::getLength() const
@@ -300,6 +331,11 @@ bool letter_header::isLatin() const
     return charset;
 }
 
+TextEncoding letter_header::encoding() const
+{
+    return owner->areaList->encoding(getAreaID()) == TextUTF8 ? TextUTF8 : charset ? TextLatin1 : TextCP437;
+}
+
 void letter_header::setLatin(bool charsetA)
 {
     charset = charsetA;
@@ -319,12 +355,13 @@ void letter_header::setQP(bool qpencA)
 // Letterlist methods
 // -----------------------------------------------------------------
 
-letter_list::letter_list(int areaNumberA, unsigned long typeA) :
-    areaNumber(areaNumberA), type(typeA)
+letter_list::letter_list(mmail *mmA, int areaNumberA, unsigned long typeA) :
+    mm(mmA), areaNumber(areaNumberA), type(typeA)
 {
-    driver = mm.getDriver(areaNumber);
-    areaNumber -= mm.getOffset(driver);
-    readO = mm.getReadObject(driver);
+    dl = mm->driverList;
+    driver = dl->getDriver(areaNumber);
+    areaNumber -= dl->getOffset(driver);
+    readO = dl->getReadObject(driver);
     isColl = (type & COLLECTION) && !(type & REPLYAREA);
     init();
 }
@@ -345,11 +382,14 @@ void letter_list::init()
     letterHeader = new letter_header *[noOfLetters];
 
     driver->resetLetters();
-    for (int c = 0; c < noOfLetters; c++)
+    for (int c = 0; c < noOfLetters; c++) {
         letterHeader[c] = driver->getNextLetter();
+        letterHeader[c]->setPacketOrder(c);
+        letterHeader[c]->refreshHeader();
+    }
 
     currentLetter = 0;
-    llmode = mm.res.getInt(LetterMode) - 1;
+    llmode = mm->resourceObject->getInt(LetterMode) - 1;
 
     sort();
     relist();
@@ -359,6 +399,7 @@ void letter_list::relist()
 {
     int stat, c = currentLetter;
     noActive = 0;
+    if (!noOfLetters) llmode = 0;
 
     while (noOfLetters && !noActive) {
         switch (llmode) {
@@ -391,7 +432,14 @@ void letter_list::relist()
         }
     }
 
+    refreshOrder();
     currentLetter = c;
+}
+
+void letter_list::refreshOrder()
+{
+    if (lsorttype == LS_NEWEST && noActive > 1)
+        std::stable_sort(activeHeader, activeHeader + noActive, NewestLetter(letterHeader));
 }
 
 void letter_list::cleanup()
@@ -405,8 +453,8 @@ void letter_list::cleanup()
 
 void letter_list::sort()
 {
-    if ((noOfLetters > 1) && !(isColl || ((areaNumber +
-        mm.getOffset(driver)) == REPLY_AREA)))
+    if ((lsorttype != LS_NEWEST) && (noOfLetters > 1) && !(isColl || ((areaNumber +
+        dl->getOffset(driver)) == REPLY_AREA)))
 
         qsort(letterHeader, noOfLetters, sizeof(letter_header *),
               (lsorttype == LS_MSGNUM) ? lmsgncomp : lettercomp);
@@ -414,17 +462,34 @@ void letter_list::sort()
 
 void letter_list::resort()
 {
-    if (lsorttype == LS_TO)
+    letter_header *focused = noOfLetters ? letterHeader[currentLetter] : 0;
+    if (lsorttype == LS_NEWEST)
         lsorttype = LS_SUBJ;
     else {
         lsorttype++;
 
         if ((lsorttype == LS_TO) && ((type & INTERNET) && !(type & NETMAIL)))
-            lsorttype = LS_SUBJ;
+            lsorttype = LS_NEWEST;
     }
     sort();
+    for (int i = 0; i < noOfLetters; ++i)
+        if (letterHeader[i] == focused) { currentLetter = i; break; }
 
     llmode--;
+    relist();
+}
+
+void letter_list::refreshHeaders(int area)
+{
+    if (!noOfLetters) return;
+    letter_header *focused = letterHeader[currentLetter];
+    for (int i = 0; i < noOfLetters; ++i)
+        if (letterHeader[i]->getAreaID() == area) letterHeader[i]->refreshHeader();
+    sort();
+    for (int i = 0; i < noOfLetters; ++i)
+        if (letterHeader[i] == focused) currentLetter = i;
+    // Reapply the existing filter and mode without cycling the mode.
+    --llmode;
     relist();
 }
 
@@ -533,6 +598,8 @@ bool letter_list::isLatin() const
     return letterHeader[currentLetter]->isLatin();
 }
 
+TextEncoding letter_list::encoding() const { return letterHeader[currentLetter]->encoding(); }
+
 bool letter_list::isQP() const
 {
     return letterHeader[currentLetter]->isQP();
@@ -583,9 +650,9 @@ int letter_list::getActive() const
     int c;
 
     for (c = 0; c < noActive; c++)
-        if (activeHeader[c] >= currentLetter)
+        if (activeHeader[c] == currentLetter)
             break;
-    return c;
+    return c < noActive ? c : 0;
 }
 
 void letter_list::gotoLetter(int newLetter)
@@ -604,7 +671,9 @@ void letter_list::rrefresh()
 {
     cleanup();
     init();
-    gotoActive(noActive - 1);
+    // Reply edits append their replacement; focus that record, regardless of
+    // where its date puts it in the displayed order.
+    if (noOfLetters) gotoLetter(noOfLetters - 1);
 }
 
 bool letter_list::findMsgNum(long msgnum)

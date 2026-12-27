@@ -3,7 +3,7 @@
  * address book
 
  Copyright 1996 Kolossvary Tamas <thomas@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -62,8 +62,8 @@ AddressBook::~AddressBook()
 
 void AddressBook::MakeActive(bool NoEnterA)
 {
-    int expmode = mm.res.getInt(ExpertMode);
-    statetype s = ui.prevactive();
+    int expmode = mm.resourceObject->getInt(ExpertMode);
+    statetype s = ui->prevactive();
     if (s != address)
         inletter = ((s == letter) || (s == littlearealist)) &&
                    !mm.areaList->isReplyArea();
@@ -169,7 +169,7 @@ void AddressBook::WriteFile()
 void AddressBook::kill()
 {
     if (highlighted) {
-        if (ui.WarningWindow("Remove this address?")) {
+        if (ui->WarningWindow("Remove this address?")) {
             highlighted->killed = true;
 
             if (position)
@@ -188,7 +188,7 @@ void AddressBook::kill()
 void AddressBook::SetLetterThings()
 {
     if (!NoEnter && highlighted)
-        ui.letterwindow.set_Letter_Params(highlighted->netmail_addr,
+        ui->letterwindow.set_Letter_Params(highlighted->netmail_addr,
                                            highlighted->name);
 }
 
@@ -218,15 +218,15 @@ void AddressBook::Add(const char *Name, net_address &Address)
             active = NumOfPersons;
             Draw();
         } else
-            ui.nonFatalError("Already in addressbook");
+            ui->nonFatalError("Already in addressbook");
     } else
-        ui.nonFatalError("No address found");
+        ui->nonFatalError("No address found");
 }
 
 void AddressBook::GetAddress()
 {
     if (inletter)
-        Add(mm.letterList->getFrom(), ui.letterwindow.PickNetAddr());
+        Add(mm.letterList->getFrom(), ui->letterwindow.PickNetAddr());
 }
 
 int AddressBook::HeaderLine(ShadowedWin &win, char *buf, int limit,
@@ -245,8 +245,8 @@ int AddressBook::Edit(Person &p)
     bool end = false;
 
     if (p.netmail_addr.isSet) {
-        strnzcpy(NAME, p.name, 99);
-        strnzcpy(NETADD, (const char *) p.netmail_addr, 99);
+        sprintf(NAME, "%.99s", p.name);
+        sprintf(NETADD, "%.99s", (const char *) p.netmail_addr);
     } else
         NAME[0] = NETADD[0] = '\0';
 
@@ -303,7 +303,7 @@ void AddressBook::NewAddress()
     p.netmail_addr.isSet = false;
     if (Edit(p))
         Add(p.name, p.netmail_addr);
-    ui.redraw();
+    ui->redraw();
 }
 
 void AddressBook::ChangeAddress()
@@ -311,7 +311,7 @@ void AddressBook::ChangeAddress()
     if (highlighted)
         if (Edit(*highlighted))
             WriteFile();
-    ui.redraw();
+    ui->redraw();
 }
 
 void AddressBook::oneLine(int i)
@@ -433,6 +433,6 @@ void AddressBook::DestroyChain()
 
 void AddressBook::Init()
 {
-    addfname = mm.res.get(AddressFile);
+    addfname = mm.resourceObject->get(AddressFile);
     ReadFile();
 }

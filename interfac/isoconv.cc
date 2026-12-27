@@ -1,6 +1,6 @@
 /*
  * MultiMail offline mail reader
- * conversion tables ISO 8859-1 <-> IBM codepage 437
+ * character conversion tables ISO 8859-1 <-> IBM codepage 437
 
  Copyright 1997 Peter Krefting <peter@softwolves.pp.se>,
                 Toth Istvan <stoty@vma.bme.hu>
@@ -56,24 +56,28 @@ char *charconv_out(char *buf)
 
 char *letterconv_in(char *buf)
 {
+    if (mm.letterList->encoding() == TextUTF8) return buf;
     return (mm.letterList->isLatin() ^ isoConsole) ?
            charconv(buf, isoConsole ? CC_437TOISO : CC_ISOTO437) : buf;
 }
 
 char *letterconv_out(char *buf)
 {
+    if (mm.letterList->encoding() == TextUTF8) return buf;
     return (mm.letterList->isLatin() ^ isoConsole) ?
            charconv(buf, isoConsole ? CC_ISOTO437 : CC_437TOISO) : buf;
 }
 
 char *areaconv_in(char *buf)
 {
+    if (mm.areaList->encoding() == TextUTF8) return buf;
     return (mm.areaList->isLatin() ^ isoConsole) ?
            charconv(buf, isoConsole ? CC_437TOISO : CC_ISOTO437) : buf;
 }
 
 char *areaconv_out(char *buf)
 {
+    if (mm.areaList->encoding() == TextUTF8) return buf;
     return (mm.areaList->isLatin() ^ isoConsole) ?
            charconv(buf, isoConsole ? CC_ISOTO437 : CC_437TOISO) : buf;
 }

@@ -3,27 +3,45 @@
  * area_header and area_list
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1998-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1998-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "mmail.h"
+#include <algorithm>
+
+namespace {
+struct AreaActivity {
+    area_header **headers;
+    const std::vector<double> &dates;
+    AreaActivity(area_header **h, const std::vector<double> &d) : headers(h), dates(d) {}
+    bool operator()(int a, int b) const {
+        bool ac = !!(headers[a]->getType() & (COLLECTION | REPLYAREA));
+        bool bc = !!(headers[b]->getType() & (COLLECTION | REPLYAREA));
+        if (ac != bc) return ac;
+        if (ac) return a < b;
+        bool ae = !headers[a]->getNoOfLetters(), be = !headers[b]->getNoOfLetters();
+        if (ae != be) return !ae;
+        return dates[a] > dates[b];
+    }
+};
+}
 
 // -----------------------------------------------------------------
 // Area header methods
 // -----------------------------------------------------------------
 
-area_header::area_header(int numA, const char *shortNameA,
+area_header::area_header(mmail *mmA, int numA, const char *shortNameA,
     const char *nameA, const char *descriptionA, const char *areaTypeA,
     unsigned long typeA, int noOfLettersA, int noOfPersonalA,
-    int maxtolenA, int maxsublenA) : shortName(shortNameA),
+    int maxtolenA, int maxsublenA) : mm(mmA), shortName(shortNameA),
     name(nameA), description(descriptionA), areaType(areaTypeA),
     type(typeA), noOfLetters(noOfLettersA), noOfPersonal(noOfPersonalA),
     maxtolen(maxtolenA), maxsublen(maxsublenA)
 {
     noOfReplies = 0;
 
-    driver = mm.getDriver(numA);
-    num = numA - mm.getOffset(driver);
+    driver = mm->driverList->getDriver(numA);
+    num = numA - mm->driverList->getOffset(driver);
 }
 
 const char *area_header::getName() const
@@ -63,12 +81,12 @@ int area_header::getNoOfLetters() const
 
 int area_header::getNoOfUnread()
 {
-    return (mm.getReadObject(driver))->getNoOfUnread(num);
+    return (mm->driverList->getReadObject(driver))->getNoOfUnread(num);
 }
 
 int area_header::getNoOfMarked()
 {
-    return (mm.getReadObject(driver))->getNoOfMarked(num);
+    return (mm->driverList->getReadObject(driver))->getNoOfMarked(num);
 }
 
 int area_header::getNoOfPersonal() const
@@ -119,6 +137,50 @@ bool area_header::isUsenet() const
 bool area_header::isLatin() const
 {
     return !(!(type & LATINCHAR));
+}
+
+TextEncoding area_header::encoding() const
+{
+    return driver->isUtf8Area(num) ? TextUTF8 : isLatin() ? TextLatin1 : TextCP437;
+}
+
+bool area_header::supportsUtf8() const
+{
+    return !isCollection() && driver->supportsUtf8Area(num);
+}
+
+bool area_header::toggleUtf8()
+{
+    return driver->toggleUtf8Area(num);
+}
+
+TextEncoding area_list::encoding() const { return areaHeader[current]->encoding(); }
+TextEncoding area_list::encoding(int area) const
+{
+    return area >= 0 && area < no ? areaHeader[area]->encoding() : TextCP437;
+}
+bool area_list::toggleUtf8(int area)
+{
+    return area >= 0 && area < no && areaHeader[area]->supportsUtf8() && areaHeader[area]->toggleUtf8();
+}
+
+std::vector<int> area_list::utf8Targets(int area) const
+{
+    std::vector<int> targets;
+    if (area < 0 || area >= no) return targets;
+    if (areaHeader[area]->supportsUtf8()) targets.push_back(area);
+    else if (areaHeader[area]->isReplyArea()) {
+        // HASREPLY is maintained on load, insertion and deletion. Inspecting it
+        // preserves list focus and filters, and never constructs a letter list.
+        for (int i = 0; i < no; ++i) {
+            if (!(areaHeader[i]->getType() & HASREPLY) || !areaHeader[i]->supportsUtf8()) continue;
+            std::vector<int>::iterator pos = targets.begin();
+            while (pos != targets.end() &&
+                   atol(getShortName(*pos)) <= atol(getShortName(i))) ++pos;
+            targets.insert(pos, i);
+        }
+    }
+    return targets;
 }
 
 bool area_header::isReadOnly() const
@@ -195,9 +257,9 @@ void area_header::killReply()
 // Arealist methods
 // -----------------------------------------------------------------
 
-area_list::area_list()
+area_list::area_list(mmail *mmA) : mm(mmA)
 {
-    no = mm.packet->getNoOfAreas() + 1;
+    no = mm->packet->getNoOfAreas() + 1;
     filter = 0;
 
     activeHeader = new int[no];
@@ -205,12 +267,15 @@ area_list::area_list()
 
     specific_driver *actDriver;
     for (int c = 0; c < no; c++) {
-        actDriver = mm.getDriver(c);
+        actDriver = mm->driverList->getDriver(c);
         areaHeader[c] = actDriver->getNextArea();
     }
 
     current = 0;
-    almode = mm.res.getInt(AreaMode) - 1;
+    datesReady = false;
+    latestDates.assign(no, 0);
+    messageDates.resize(no);
+    almode = mm->resourceObject->getInt(AreaMode) - 1;
     relist();
 
     // 1. Find out what types of areas we have (i.e. qwk, usenet... )
@@ -259,9 +324,52 @@ bool area_list::relist()
                 anyfound = (filterCheck(filter) != 0);
         }
 
+    sortActive();
     current = c;
 
     return anyfound;
+}
+
+void area_list::cacheDates()
+{
+    if (datesReady) return;
+    // Header-only scan, once per packet. Do not construct letter lists, load
+    // bodies, alter read flags or replace the active UI/model selection.
+    for (int area = 1; area < no; ++area) {
+        if (areaHeader[area]->isCollection()) continue;
+        specific_driver *driver = mm->driverList->getDriver(area);
+        driver->selectArea(area - mm->driverList->getOffset(driver));
+        driver->resetLetters();
+        int count = driver->getNoOfLetters();
+        messageDates[area].assign(count, 0);
+        for (int n = 0; n < count; ++n) {
+            letter_header *header = driver->getNextLetter();
+            if (!header) break;
+            double key = header->getDateKey();
+            int id = header->getLetterID();
+            if (id >= 0 && id < count) messageDates[area][id] = key;
+            if (key > latestDates[area]) latestDates[area] = key;
+            delete header;
+        }
+    }
+    datesReady = true;
+}
+
+void area_list::noteDate(int area, int letter, double date)
+{
+    if (!datesReady || area < 1 || area >= no || letter < 0 ||
+        size_t(letter) >= messageDates[area].size()) return;
+    messageDates[area][letter] = date;
+    latestDates[area] = 0;
+    for (size_t n = 0; n < messageDates[area].size(); ++n)
+        if (messageDates[area][n] > latestDates[area]) latestDates[area] = messageDates[area][n];
+}
+
+void area_list::sortActive()
+{
+    if (!mm->resourceObject->getInt(AreaSort)) return;
+    cacheDates();
+    std::stable_sort(activeHeader, activeHeader + noActive, AreaActivity(areaHeader, latestDates));
 }
 
 int area_list::getRepList()
@@ -269,14 +377,14 @@ int area_list::getRepList()
     current = REPLY_AREA;
     getLetterList();
 
-    int max = mm.letterList->noOfLetter();
+    int max = mm->letterList->noOfLetter();
     for (int x = 0; x < max; x++) {
-        mm.letterList->gotoLetter(x);
-        int area = mm.letterList->getAreaID();
+        mm->letterList->gotoLetter(x);
+        int area = mm->letterList->getAreaID();
         areaHeader[area]->addReply();
     }
 
-    delete mm.letterList;
+    delete mm->letterList;
 
     return max;
 }
@@ -288,14 +396,14 @@ void area_list::updatePers()
     // are valid as the program is currently written, but that are not
     // made elsewhere in this class.
 
-    if (mm.packet->hasPersArea()) {
+    if (mm->packet->hasPersArea()) {
         int c = current;
         current = REPLY_AREA + 1;
         if (isCollection() && !isReplyArea()) {
-            letter_list *ll = mm.letterList;
+            letter_list *ll = mm->letterList;
             getLetterList();
-            delete mm.letterList;
-            mm.letterList = ll;
+            delete mm->letterList;
+            mm->letterList = ll;
         }
         current = c;
     }
@@ -319,6 +427,12 @@ void area_list::setMode(int newmode)
 const char *area_list::getShortName() const
 {
     return areaHeader[current]->getShortName();
+}
+
+const char *area_list::getShortName(int area) const
+{
+    if (area < 0 || area >= no) fatalError("Internal error in area_list::getShortName");
+    return areaHeader[area]->getShortName();
 }
 
 const char *area_list::getName() const
@@ -382,7 +496,7 @@ int area_list::getNoOfPersonal() const
 
 void area_list::getLetterList()
 {
-    mm.letterList = new letter_list(current, getType());
+    mm->letterList = new letter_list(mm, current, getType());
 }
 
 int area_list::noOfAreas() const
@@ -417,9 +531,9 @@ int area_list::getActive()
     int c;
 
     for (c = 0; c < noActive; c++)
-        if (activeHeader[c] >= current)
+        if (activeHeader[c] == current)
             break;
-    return c;
+    return c < noActive ? c : 0;
 }
 
 void area_list::enterLetter(int areaNo, const char *from, const char *to,
@@ -430,11 +544,11 @@ void area_list::enterLetter(int areaNo, const char *from, const char *to,
     gotoArea(areaNo);
     areaHeader[current]->addReply();
 
-    letter_header newLetter(subject, to, from, "", replyID,
-                            replyTo, 0, 0, areaNo, privat, 0, mm.reply,
+    letter_header newLetter(mm, subject, to, from, "", replyID,
+                            replyTo, 0, 0, areaNo, privat, 0, mm->reply,
                             netAddress, isLatin(), newsgrp);
 
-    mm.reply->enterLetter(newLetter, filename, length);
+    mm->reply->enterLetter(newLetter, filename, length);
 
     refreshArea();
 }
@@ -442,7 +556,7 @@ void area_list::enterLetter(int areaNo, const char *from, const char *to,
 void area_list::killLetter(int areaNo, long letterNo)
 {
     areaHeader[areaNo]->killReply();
-    mm.reply->killLetter((int) letterNo);
+    mm->reply->killLetter((int) letterNo);
     refreshArea();
 }
 
@@ -450,9 +564,9 @@ void area_list::refreshArea()
 {
     delete areaHeader[REPLY_AREA];
 
-    areaHeader[REPLY_AREA] = mm.reply->refreshArea();
+    areaHeader[REPLY_AREA] = mm->reply->refreshArea();
     if (current == REPLY_AREA)
-        mm.letterList->rrefresh();
+        mm->letterList->rrefresh();
 }
 
 bool area_list::getUseAlias() const

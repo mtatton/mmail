@@ -3,11 +3,24 @@
  * QWK
 
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "qwk.h"
 #include "compress.h"
+#include <errno.h>
+
+// QWK fields are space-padded bytes, not terminated C strings.
+static void qnumber(char *field, size_t capacity, long value, bool leadingSpace)
+{
+    char digits[3 * sizeof(long) + 3];
+    if (value < 0) fatalError("Negative QWK numeric field");
+    sprintf(digits, "%ld", value);
+    size_t length = strlen(digits);
+    if (length > capacity) fatalError("QWK numeric field capacity exceeded");
+    memset(field, ' ', capacity);
+    memcpy(field + (leadingSpace && length < capacity ? 1 : 0), digits, length);
+}
 
 unsigned char *onecomp(unsigned char *p, char *dest, const char *comp)
 {
@@ -22,6 +35,9 @@ unsigned char *onecomp(unsigned char *p, char *dest, const char *comp)
             dest[x] = *p++;
         dest[x] = '\0';
 
+        // A long extension still occupies its complete line on disk.
+        while (*p && *p != '\n') p++;
+
         while (*p == '\n')
             p++;
         return p;
@@ -35,32 +51,39 @@ unsigned char *onecomp(unsigned char *p, char *dest, const char *comp)
 
 bool qheader::init(FILE *datFile)
 {
+    fullFrom.clear(); fullTo.clear(); fullSubject.clear();
     qwkmsg_header qh;
     char buf[9], *err;
 
     if (!fread(&qh, 1, sizeof qh, datFile))
         return false;
 
-    get_field(from, qh.from, 25);
-    get_field(to, qh.to, 25);
-    get_field(subject, qh.subject, 25);
+    getQfield(from, qh.from, 25);
+    getQfield(to, qh.to, 25);
+    getQfield(subject, qh.subject, 25);
 
-    memcpy(date, qh.date, 8);
+    cropesp(from);
+    cropesp(to);
+    cropesp(subject);
+
+    getQfield(date, qh.date, 8);
     date[2] = '-';
     date[5] = '-';        // To deal with some broken messages
-    date[8] = ' ';
+    strcat(date, " ");
 
-    strnzcpy(date + 9, qh.time, 5);
+    getQfield(buf, qh.time, 5);
+    strcat(date, buf);
 
-    strnzcpy(buf, qh.refnum, 8);
+    getQfield(buf, qh.refnum, 8);
     refnum = atol(buf);
 
-    get_field(buf, qh.msgnum, 7);
+    getQfield(buf, qh.msgnum, 7);
+    cropesp(buf);
     msgnum = strtol(buf, &err, 10);
     if (*err)
         return false;    // bogus message
 
-    strnzcpy(buf, qh.chunks, 6);
+    getQfield(buf, qh.chunks, 6);
     msglen = (atol(buf) - 1) << 7;
 
     privat = (qh.status == '*') || (qh.status == '+');
@@ -83,9 +106,11 @@ bool qheader::init_short(FILE *datFile)
     if (!fread(&qh, 1, sizeof qh, datFile))
         return false;
 
-    get_field(to, qh.to, 25);
+    getQfield(to, qh.to, 25);
 
-    strnzcpy(buf, qh.chunks, 6);
+    cropesp(to);
+
+    getQfield(buf, qh.chunks, 6);
     rawlen = strtol(buf, &err, 10);
     if ((*err && *err != ' ') || (rawlen < 2)) {
         netblock = true;    // bad header, keep scanning
@@ -103,43 +128,37 @@ bool qheader::init_short(FILE *datFile)
 }
 
 // Write the header to a file, except for the length:
-void qheader::output(FILE *repFile)
+void qheader::output(FILE *repFile, bool utf8)
 {
     qwkmsg_header qh;
-    char buf[10];
-    size_t sublen, tolen, fromlen;
-
-    sublen = strlen(subject);
-    if (sublen > 25)
-        sublen = 25;
-
-    tolen = strlen(to);
-    if (tolen > 25)
-        tolen = 25;
-
-    fromlen = strlen(from);
-    if (fromlen > 25)
-        fromlen = 25;
-
     memset(&qh, ' ', sizeof qh);
 
-    sprintf(buf, " %-6ld", msgnum);
-    memcpy(qh.msgnum, buf, 7);
+    if (msgnum > 65535) fatalError("QWK conference number exceeds 65535");
+    qnumber(qh.msgnum, sizeof qh.msgnum, msgnum, true);
 
     putshort(&qh.confLSB, msgnum);
 
     if (refnum) {
-        sprintf(buf, " %-7ld", refnum);
-        memcpy(qh.refnum, buf, 8);
+        qnumber(qh.refnum, sizeof qh.refnum, refnum, true);
     }
-    memcpy(qh.to, to, tolen);
-    memcpy(qh.from, from, fromlen);
-    memcpy(qh.subject, subject, sublen);
+    std::string toValue = fullTo.empty() ? to : fullTo;
+    std::string fromValue = fullFrom.empty() ? from : fullFrom;
+    std::string subjectValue = fullSubject.empty() ? subject : fullSubject;
+    if (utf8) {
+        toValue = textcodec::prefix(textcodec::clean(toValue), 25);
+        fromValue = textcodec::prefix(textcodec::clean(fromValue), 25);
+        subjectValue = textcodec::prefix(textcodec::clean(subjectValue), 25);
+    } else {
+        toValue = toValue.substr(0, 25); fromValue = fromValue.substr(0, 25); subjectValue = subjectValue.substr(0, 25);
+    }
+    memcpy(qh.to, toValue.data(), toValue.size());
+    memcpy(qh.from, fromValue.data(), fromValue.size());
+    memcpy(qh.subject, subjectValue.data(), subjectValue.size());
 
     qh.alive = (char) 0xE1;
 
-    memcpy(qh.date, date, 8);
-    memcpy(qh.time, &date[9], 5);
+    memcpy(qh.date, date, sizeof qh.date);
+    memcpy(qh.time, date + 9, sizeof qh.time);
 
     if (privat)
         qh.status = '*';
@@ -150,40 +169,33 @@ void qheader::output(FILE *repFile)
 // Pad out with spaces, as necessary, and write the length to the header:
 void qheader::set_length(FILE *repFile, long headerpos, long curpos)
 {
-    long length;
-
-    for (length = curpos - headerpos; (length & 0x7f); length++)
+    if (headerpos < 0 || curpos < headerpos) fatalError("Invalid QWK message offsets");
+    long length = curpos - headerpos;
+    long blocks = length / 128 + (length % 128 != 0);
+    char field[6];
+    qnumber(field, sizeof field, blocks, false);
+    for (; (length & 0x7f); length++)
         fputc(' ', repFile);
 
     fseek(repFile, headerpos + CHUNK_OFFSET, SEEK_SET);
-    fprintf(repFile, "%-6ld", (length >> 7));
+    fwrite(field, 1, sizeof field, repFile);
     fseek(repFile, headerpos + length, SEEK_SET);
 }
-
-// Return space-padded field as string, stripped and null-terminated
-void qheader::get_field(char *dest, const char *source, size_t len)
-{
-    while (len && (' ' == source[len - 1]))
-        len--;
-    memcpy(dest, source, len);
-    dest[len] = '\0';
-}
-
 
 // -----------------------------------------------------------------
 // The QWK methods
 // -----------------------------------------------------------------
 
-qwkpack::qwkpack() : pktbase()
+qwkpack::qwkpack(mmail *mmA) : pktbase(mmA)
 {
-    qwke = !(!mm.workList->exists("toreader.ext"));
+    qwke = !(!mm->workList->exists("toreader.ext"));
 
     readControlDat();
     readDoorId();
     if (qwke)
         readToReader();
 
-    infile = mm.workList->ftryopen("messages.dat");
+    infile = mm->workList->ftryopen("messages.dat");
     if (!infile)
         fatalError("Could not open MESSAGES.DAT");
 
@@ -197,6 +209,25 @@ qwkpack::~qwkpack()
     cleanup();
 }
 
+bool qwkpack::supportsUtf8Area(int area)
+{
+    // Viewing also applies to read-only conferences; collections have no number.
+    return area >= 0 && area < maxConf && areas[area].num >= 0;
+}
+
+bool qwkpack::isUtf8Area(int area)
+{
+    return supportsUtf8Area(area) &&
+        mm->resourceObject->conferenceModes.enabled(packetBaseName, areas[area].num);
+}
+
+bool qwkpack::toggleUtf8Area(int area)
+{
+    if (!supportsUtf8Area(area)) return false;
+    mm->resourceObject->conferenceModes.toggle(packetBaseName, areas[area].num);
+    return true;
+}
+
 unsigned long qwkpack::MSBINtolong(unsigned const char *ms)
 {
     return ((((unsigned long) ms[0] + ((unsigned long) ms[1] << 8) +
@@ -208,12 +239,12 @@ area_header *qwkpack::getNextArea()
     int cMsgNum = areas[ID].nummsgs;
     bool x = (areas[ID].num == -1);
 
-    area_header *tmp = new area_header(ID + 1, areas[ID].numA,
+    area_header *tmp = new area_header(mm, ID + 1, areas[ID].numA,
         areas[ID].name, (x ? "Letters addressed to you" : areas[ID].name),
         (greekqwk ? (x ? "GreekQWK personal" : "GreekQWK") : (qwke ? (x
         ? "QWKE personal" : "QWKE") : (x ? "QWK personal" : "QWK"))),
         areas[ID].attr | hasOffConfig | (cMsgNum ? ACTIVE : 0), cMsgNum,
-        0, qwke ? 71 : 25, qwke ? 71 : 25);
+        0, 25, qwke ? 72 : 25);
 
     ID++;
     return tmp;
@@ -234,9 +265,9 @@ bool qwkpack::externalIndex()
     const char *p;
     bool hasNdx;
 
-    hasPers = !(!mm.workList->exists("personal.ndx"));
+    hasPers = !(!mm->workList->exists("personal.ndx"));
 
-    p = mm.workList->exists(".ndx");
+    p = mm->workList->exists(".ndx");
     hasNdx = !(!p);
 
     if (hasNdx) {
@@ -246,7 +277,6 @@ bool qwkpack::externalIndex()
         } ndx_rec;
 
         FILE *idxFile;
-        char fname[13];
 
         if (!hasPers) {
             areas++;
@@ -264,16 +294,16 @@ bool qwkpack::externalIndex()
         while (p) {
             int x, cMsgNum = 0;
 
-            memcpy(fname, p, strlen(p) - 4);
-            fname[strlen(p) - 4] = '\0';
-            x = atoi(fname);
-
-            if (!x) {
-                if (!strcasecmp(fname, "personal"))
-                    x = -1;
-                else
-                    if (strcmp(fname, "000"))
-                        x = -2;      // fname is not a num
+            std::string fname(p);
+            fname.resize(fname.size() - 4); // getNext(".ndx") guarantees this suffix.
+            x = -2;
+            if (!strcasecmp(fname.c_str(), "personal")) x = -1;
+            else if (fname.find_first_not_of("0123456789") == std::string::npos) {
+                char *end;
+                errno = 0;
+                long number = strtol(fname.c_str(), &end, 10);
+                if (!errno && !*end && number <= 65535) x = (int)number;
+                else hasNdx = false; // Invalid optional index: rebuild from MESSAGES.DAT.
             }
             if (x != -2) {
                 x = getXNum(x);
@@ -282,10 +312,14 @@ bool qwkpack::externalIndex()
             }
 
             if (x >= 0) {
+                if (body[x]) {
+                    hasNdx = false; // Two filenames must not alias one conference.
+                    break;
+                }
 
-                idxFile = mm.workList->ftryopen(p);
+                idxFile = mm->workList->ftryopen(p);
                 if (idxFile) {
-                    cMsgNum = mm.workList->getSize() / ndxRecLen;
+                    cMsgNum = mm->workList->getSize() / ndxRecLen;
                     body[x] = new bodytype[cMsgNum];
                     for (int y = 0; y < cMsgNum; y++) {
                         // If any .NDX entries appear corrupted, we're
@@ -313,9 +347,10 @@ bool qwkpack::externalIndex()
                     numMsgs += cMsgNum;
                 }
             }
-            p = hasNdx ? mm.workList->getNext(".ndx") : 0;
+            p = hasNdx ? mm->workList->getNext(".ndx") : 0;
         }
 
+        if (!numMsgs) hasNdx = false;
         // Clean up after aborting
 
         if (!hasNdx) {
@@ -347,7 +382,7 @@ void qwkpack::readIndices()
 
     numMsgs = 0;
 
-    if (mm.res.getInt(IgnoreNDX) || !externalIndex()) {
+    if (mm->resourceObject->getInt(IgnoreNDX) || !externalIndex()) {
         ndx_fake base, *tmpndx = &base;
 
         long counter;
@@ -412,7 +447,7 @@ letter_header *qwkpack::getNextLetter()
         areaID = letterID = -1;
 
     if ((-1 == areaID) || (-1 == letterID))
-        return new letter_header("MESSAGES.DAT", "READING", "ERROR",
+        return new letter_header(mm, "MESSAGES.DAT", "READING", "ERROR",
                                  "ERROR", 0, 0, 0, 0, 0, false, 0, this,
                                  nullNet, false);
 
@@ -420,12 +455,12 @@ letter_header *qwkpack::getNextLetter()
 
     currentLetter++;
 
-    return new letter_header(q.subject, q.to, q.from, q.date, 0,
+    return new letter_header(mm, q.subject, q.to, q.from, q.date, 0,
         q.refnum, letterID, q.msgnum, areaID, q.privat, q.msglen, this,
         nullNet, !(!(areas[areaID].attr & LATINCHAR)));
 }
 
-void qwkpack::getblk(int, long &offset, long blklen,
+void qwkpack::getblk(int area, long &offset, long blklen,
                      unsigned char *&p, unsigned char *&begin)
 {
     int linebreak = greekqwk ? 12 : 227;
@@ -436,78 +471,143 @@ void qwkpack::getblk(int, long &offset, long blklen,
         if (!kar)
             kar = ' ';
 
-        *p++ = (kar == linebreak) ? '\n' : kar;
+        bool terminator = kar == linebreak;
+        if (terminator && !greekqwk && isUtf8Area(area)) {
+            long here = ftell(infile);
+            int one = fgetc(infile), two = fgetc(infile);
+            fseek(infile, here, SEEK_SET);
+            if (one >= 0x80 && one <= 0xbf && two >= 0x80 && two <= 0xbf) terminator = false;
+        }
+        *p++ = terminator ? '\n' : kar;
 
-        if (kar == linebreak) {
+        if (terminator) {
             begin = p;
             offset = ftell(infile);
         }
     }
 }
 
+static int headerByte(FILE *file, long end, bool unicode, bool greek)
+{
+    if (ftell(file) >= end) return EOF;
+    int c = fgetc(file);
+    if (!c) return ' ';
+    if (c == '\r' || c == '\n' || (greek && c == 12)) return '\n';
+    if (!greek && c == 227) {
+        long here = ftell(file);
+        bool continuation = false;
+        if (unicode && here + 2 <= end) {
+            int one = fgetc(file), two = fgetc(file);
+            continuation = one >= 0x80 && one <= 0xbf && two >= 0x80 && two <= 0xbf;
+            fseek(file, here, SEEK_SET);
+        }
+        if (!continuation) return '\n';
+    }
+    return c;
+}
+
+qwkpack::header_extensions qwkpack::readExtensions(long end, bool unicode)
+{
+    header_extensions result;
+    long start = ftell(infile);
+    for (;;) {
+        long lineStart = ftell(infile);
+        std::string key;
+        int field = -1, c = EOF;
+        bool wrapped = false;
+        // Recognize the header before reading its value. An ordinary body
+        // costs at most ten bytes here, regardless of its first line's length.
+        while (key.size() < 10) {
+            c = headerByte(infile, end, unicode, greekqwk);
+            if (c == EOF || c == '\n') break;
+            key += char(c);
+            if (!strcasecmp(key.c_str(), "subject:") || !strcasecmp(key.c_str(), "title:")) field = 0;
+            else if ((qwke || unicode) && !strcasecmp(key.c_str(), "to:")) field = 1;
+            else if ((qwke || unicode) && !strcasecmp(key.c_str(), "from:")) field = 2;
+            else if (key.size() > 1 && !strcasecmp(key.c_str() + 1, "@subject:")) {
+                field = 0; wrapped = true;
+            }
+            if (field >= 0) break;
+        }
+        if (field < 0) {
+            fseek(infile, lineStart, SEEK_SET);
+            break;
+        }
+        std::string value;
+        while ((c = headerByte(infile, end, unicode, greekqwk)) != EOF && c != '\n')
+            value += char(c);
+        size_t first = value.find_first_not_of(' ');
+        value = first == std::string::npos ? "" : value.substr(first);
+        if (wrapped && !value.empty()) {
+            value.erase(value.size() - 1);
+            while (!value.empty() && value[value.size()-1] == ' ') value.erase(value.size()-1);
+        }
+        result.present[field] = true;
+        result.fields[field] = unicode ? value : value.substr(0, 71);
+        // QWKE allows the blank line after its leading headers to be omitted.
+        while (c == '\n') c = headerByte(infile, end, unicode, greekqwk);
+        if (c != EOF) fseek(infile, -1, SEEK_CUR);
+    }
+    result.skip = ftell(infile) - start;
+    return result;
+}
+
+qwkpack::header_metadata &qwkpack::metadata(int area, int letter)
+{
+    std::pair<int, int> key(area, letter);
+    std::map<std::pair<int, int>, header_metadata>::iterator found = headers.find(key);
+    if (found != headers.end()) return found->second;
+    header_metadata result;
+    long position = ftell(infile), start = body[area][letter].pointer;
+    fseek(infile, start - 128, SEEK_SET);
+    result.valid = result.fixed.init(infile);
+    fseek(infile, 0, SEEK_END);
+    long available = ftell(infile) - start;
+    long length = 0;
+    if (result.valid && result.fixed.msglen > 0 && available > 0)
+        length = result.fixed.msglen < available ? result.fixed.msglen : available;
+    for (int mode = 0; mode < 2; ++mode) {
+        fseek(infile, start, SEEK_SET);
+        result.modes[mode] = readExtensions(start + length, mode != 0);
+    }
+    fseek(infile, position, SEEK_SET);
+    return headers.insert(std::make_pair(key, result)).first->second;
+}
+
+void qwkpack::refreshHeader(letter_header &mhead)
+{
+    int area = mhead.getAreaID() - 1;
+    if (!supportsUtf8Area(area) || mhead.getLetterID() < 0 || mhead.getLetterID() >= areas[area].nummsgs) return;
+    header_metadata &raw = metadata(area, mhead.getLetterID());
+    if (!raw.valid) return;
+    bool unicode = isUtf8Area(area);
+    header_extensions &ext = raw.modes[unicode ? 1 : 0];
+    const char *fixed[] = {raw.fixed.subject, raw.fixed.to, raw.fixed.from};
+    std::string fields[3];
+    for (int i = 0; i < 3; ++i) {
+        if (ext.present[i]) fields[i] = unicode ? textcodec::clean(ext.fields[i]) : ext.fields[i];
+        else {
+            char decoded[sizeof raw.fixed.subject];
+            headdec(fixed[i], mm->resourceObject->get(outCharset), decoded);
+            fields[i] = decoded;
+        }
+    }
+    mhead.changeSubject(fields[0].c_str());
+    mhead.changeTo(fields[1].c_str());
+    mhead.changeFrom(fields[2].c_str());
+    mhead.setLatin(!(!(areas[area].attr & LATINCHAR)));
+}
+
 void qwkpack::postfirstblk(unsigned char *&p, letter_header &mhead)
 {
-    // Get extended (QWKE-type) info, if available:
-
-    char extsubj[72]; // extended subject or other line
-    bool anyfound;
-    unsigned char *q;
-
-    do {
-        anyfound = false;
-
-        q = onecomp(p, extsubj, "subject:");
-
-        if (!q) {
-            q = onecomp(p + 1, extsubj, "@subject:");
-            if (q) {
-                extsubj[strlen(extsubj) - 1] = '\0';
-                cropesp(extsubj);
-            }
-        }
-
-        // For WWIV QWK door:
-        if (!q)
-            q = onecomp(p, extsubj, "title:");
-        if (q) {
-            p = q;
-            mhead.changeSubject(extsubj);
-            anyfound = true;
-        }
-
-        // To and From are now checked only in QWKE packets:
-
-        if (qwke) {
-            q = onecomp(p, extsubj, "to:");
-            if (q) {
-                p = q;
-                mhead.changeTo(extsubj);
-                anyfound = true;
-            }
-
-            q = onecomp(p, extsubj, "from:");
-            if (q) {
-                p = q;
-                mhead.changeFrom(extsubj);
-                anyfound = true;
-            }
-        }
-
-        // Skip Synchronet kludge lines:
-
-        static const char *skippers[] = {"@VIA:", "@TZ:", "@MSGID:",
-            "@REPLY:", "@REPLYTO:"};
-
-        for (int x = 0; x < 5; x++) {
-            q = onecomp(p, extsubj, skippers[x]);
-            if (q) {
-                p = q;
-                anyfound = true;
-                break;
-            }
-        }
-
-    } while (anyfound);
+    refreshHeader(mhead);
+    int area = mhead.getAreaID() - 1;
+    if (!supportsUtf8Area(area) || mhead.getLetterID() < 0 || mhead.getLetterID() >= areas[area].nummsgs) return;
+    header_extensions &ext = metadata(area, mhead.getLetterID()).modes[isUtf8Area(area) ? 1 : 0];
+    // getBody strips trailing padding before this hook. An all-header message
+    // can therefore have fewer bytes left than the packet prefix length.
+    size_t available = strlen((char *)p);
+    p += ext.skip < (long)available ? ext.skip : available;
 }
 
 void qwkpack::endproc(letter_header &mhead)
@@ -520,7 +620,7 @@ void qwkpack::readControlDat()
 {
     char *p, *q;
 
-    infile = mm.workList->ftryopen("control.dat");
+    infile = mm->workList->ftryopen("control.dat");
     if (!infile)
         fatalError("Could not open CONTROL.DAT");
 
@@ -544,7 +644,8 @@ void qwkpack::readControlDat()
     q = nextLine();                             // 5: doorserno, BBSid
     strtok(q, ",");
     p = strtok(0, " ");
-    strnzcpy(packetBaseName, p, 8);
+    strncpy(packetBaseName, p, 8);
+    packetBaseName[8] = '\0';
 
     nextLine();                                 // 6: time & date
 
@@ -589,16 +690,14 @@ void qwkpack::readDoorId()
 
     greekqwk = false;
 
-    infile = mm.workList->ftryopen("door.id");
+    infile = mm->workList->ftryopen("door.id");
     if (infile) {
-        const char *s, *door;
+        const char *s;
         char tmp[80], *t;
 
         t = strdupplus(nextLine());     // DOOR =
         s = nextLine();                 // VERSION =
-        door = strchr(t, '=') + 2;
-        mm.synchro = !strcmp(door, "Synchronet");
-        sprintf(tmp, "%s %s", door, strchr(s, '=') + 2);
+        sprintf(tmp, "%s %s", strchr(t, '=') + 2, strchr(s, '=') + 2);
         delete[] t;
         DoorProg = strdupplus(tmp);
 
@@ -614,7 +713,7 @@ void qwkpack::readDoorId()
                     hasDrop = true;
                 else
                     if (!strncasecmp(s, "CONTROLNAME", 11))
-                        strnzcpy(controlname, s + 14, 25);
+                        sprintf(controlname, "%.25s", s + 14);
                     else
                         if (!strcasecmp(s, "GREEKQWK"))
                             greekqwk = true;
@@ -634,7 +733,7 @@ void qwkpack::readToReader()
 
     hasOffConfig = OFFCONFIG;
 
-    infile = mm.workList->ftryopen("toreader.ext");
+    infile = mm->workList->ftryopen("toreader.ext");
     if (infile) {
         while (!feof(infile)) {
             s = nextLine();
@@ -704,13 +803,14 @@ const char *qwkpack::ctrlName()
 
 qwkreply::upl_qwk::upl_qwk(const char *name) : pktreply::upl_base(name)
 {
-    memset(&qHead, 0, sizeof(qHead));
+    qHead = qheader();
 }
 
-qwkreply::qwkreply() : pktreply()
+qwkreply::qwkreply(mmail *mmA, specific_driver *baseClassA) :
+    pktreply(mmA, baseClassA)
 {
-    qwke = ((qwkpack *) mm.packet)->isQWKE();
-    greekqwk = ((qwkpack *) mm.packet)->isGreekQWK();
+    qwke = ((qwkpack *) baseClass)->isQWKE();
+    greekqwk = ((qwkpack *) baseClass)->isGreekQWK();
 }
 
 qwkreply::~qwkreply()
@@ -719,80 +819,46 @@ qwkreply::~qwkreply()
 
 bool qwkreply::getRep1(FILE *rep, upl_qwk *l)
 {
-    FILE *replyFile;
-    char *p, *q, blk[1280];
-
-    if (!l->qHead.init(rep))
-        return false;
-
-    replyFile = fopen(l->fname, "wt");
-    if (!replyFile)
-        return false;
-
-    long count, length = 0, chunks = l->qHead.msglen >> 7;
-    char linebreak = greekqwk ? ((char) 12) : ((char) 227);
-
-    bool firstblk = true;
-    while (chunks) {
-        count = (chunks > 10) ? 10 : chunks;
-        chunks -= count;
-        count <<= 7;
-
-        if (!fread(blk, 1, count, rep))
-            fatalError("Error reading reply file");
-
-        for (p = blk; p < (blk + count); p++)
-            if (*p == linebreak)
-                *p = '\n';         // PI-softcr
-
-        p = blk;
-
-        // Get extended (QWKE-type) info, if available:
-
-        if (firstblk) {
-            firstblk = false;
-
-            bool anyfound;
-
-            do {
-                anyfound = false;
-
-                q = (char *) onecomp((unsigned char *) p,
-                                     l->qHead.subject, "subject:");
-                if (q) {
-                    p = q;
-                    anyfound = true;
-                }
-
-                if (qwke) {
-                    q = (char *) onecomp((unsigned char *) p,
-                                         l->qHead.to, "to:");
-                    if (q) {
-                        p = q;
-                        anyfound = true;
-                    }
-
-                    q = (char *) onecomp((unsigned char *) p,
-                                         l->qHead.from, "from:");
-                    if (q) {
-                        p = q;
-                        anyfound = true;
-                    }
-                }
-
-            } while (anyfound);
+    if (!l->qHead.init(rep)) return false;
+    std::string raw(l->qHead.msglen, ' ');
+    if (!raw.empty() && fread(&raw[0], 1, raw.size(), rep) != raw.size()) return false;
+    int area = baseClass->getXNum((int)l->qHead.msgnum);
+    bool unicode = baseClass->isUtf8Area(area);
+    std::string body;
+    if (greekqwk) {
+        body = raw;
+        for (size_t i = 0; i < body.size(); i++) if (body[i] == 12) body[i] = '\n';
+    } else body = textcodec::qwk_decode(raw, unicode);
+    l->qHead.fullFrom = l->qHead.from;
+    l->qHead.fullTo = l->qHead.to;
+    l->qHead.fullSubject = l->qHead.subject;
+    for (;;) {
+        const char *names[] = {"subject:", "to:", "from:"};
+        bool found = false;
+        for (int field = 0; field < 3; field++) {
+            size_t length = strlen(names[field]);
+            if (!strncasecmp(body.c_str(), names[field], length)) {
+                size_t end = body.find('\n');
+                if (end == std::string::npos) end = body.size();
+                size_t start = body.find_first_not_of(" ", length);
+                if (start == std::string::npos || start > end) start = end;
+                std::string value = body.substr(start, end - start);
+                if (!field) l->qHead.fullSubject = value;
+                else if (field == 1) l->qHead.fullTo = value;
+                else l->qHead.fullFrom = value;
+                body.erase(0, end < body.size() ? end + 1 : end);
+                while (!body.empty() && body[0] == '\n') body.erase(0, 1);
+                found = true; break;
+            }
         }
-
-        q = blk + count - 1;
-        if (!chunks)
-            for (; ((*q == ' ') || (*q == '\n')) && (q > blk); q--);
-
-        length += (long) fwrite(p, 1, q - p + 1, replyFile);
+        if (!found) break;
     }
-    fclose(replyFile);
-
-    l->qHead.msglen = l->msglen = length;
-
+    while (!body.empty() && (body[body.size()-1] == ' ' || body[body.size()-1] == '\n')) body.erase(body.size()-1);
+    FILE *file = fopen(l->fname, "wb");
+    if (!file) return false;
+    bool written = fwrite(body.data(), 1, body.size(), file) == body.size();
+    if (fclose(file) || !written) return false;
+    l->qHead.msglen = l->msglen = body.size();
     return true;
 }
 
@@ -818,11 +884,11 @@ void qwkreply::getReplies(FILE *repFile)
 
 area_header *qwkreply::getNextArea()
 {
-    return new area_header(0, "REPLY", "REPLIES",
+    return new area_header(mm, 0, "REPLY", "REPLIES",
         "Letters written by you", (greekqwk ? "GreekQWK replies" :
         (qwke ? "QWKE replies" : "QWK replies")),
         (COLLECTION | REPLYAREA | ACTIVE | PUBLIC | PRIVATE),
-        noOfLetters, 0, qwke ? 71 : 25, qwke ? 71 : 25);
+        noOfLetters, 0, 25, qwke ? 72 : 25);
 }
 
 letter_header *qwkreply::getNextLetter()
@@ -830,14 +896,16 @@ letter_header *qwkreply::getNextLetter()
     static net_address nullNet;
     upl_qwk *current = (upl_qwk *) uplListCurrent;
 
-    int area = ((qwkpack *) mm.packet)->
+    int area = ((qwkpack *) baseClass)->
         getXNum((int) current->qHead.msgnum) + 1;
 
-    letter_header *newLetter = new letter_header(
-        current->qHead.subject, current->qHead.to, current->qHead.from,
+    letter_header *newLetter = new letter_header(mm,
+        (current->qHead.fullSubject.empty() ? current->qHead.subject : current->qHead.fullSubject.c_str()),
+        (current->qHead.fullTo.empty() ? current->qHead.to : current->qHead.fullTo.c_str()),
+        (current->qHead.fullFrom.empty() ? current->qHead.from : current->qHead.fullFrom.c_str()),
         current->qHead.date, 0, current->qHead.refnum, currentLetter,
         currentLetter, area, current->qHead.privat,
-        current->qHead.msglen, this, nullNet, mm.areaList->isLatin(area));
+        current->qHead.msglen, this, nullNet, mm->areaList->isLatin(area));
 
     currentLetter++;
     uplListCurrent = uplListCurrent->nextRecord;
@@ -853,14 +921,17 @@ void qwkreply::enterLetter(letter_header &newLetter,
 
     upl_qwk *newList = new upl_qwk(newLetterFileName);
 
-    strncpy(newList->qHead.subject, newLetter.getSubject(),
-            sizeof(newList->qHead.subject) - 1);
-    strncpy(newList->qHead.from, newLetter.getFrom(),
-            sizeof(newList->qHead.from) - 1);
-    strncpy(newList->qHead.to, newLetter.getTo(),
-            sizeof(newList->qHead.to) - 1);
+    newList->qHead.fullSubject = newLetter.getSubject();
+    newList->qHead.fullFrom = newLetter.getFrom();
+    newList->qHead.fullTo = newLetter.getTo();
+    memset(newList->qHead.subject, 0, sizeof newList->qHead.subject);
+    memset(newList->qHead.from, 0, sizeof newList->qHead.from);
+    memset(newList->qHead.to, 0, sizeof newList->qHead.to);
+    strncpy(newList->qHead.subject, newLetter.getSubject(), 71);
+    strncpy(newList->qHead.from, newLetter.getFrom(), 25);
+    strncpy(newList->qHead.to, newLetter.getTo(), 25);
 
-    newList->qHead.msgnum = atol(mm.areaList->getShortName());
+    newList->qHead.msgnum = atol(mm->areaList->getShortName());
     newList->qHead.privat = newLetter.getPrivate();
     newList->qHead.refnum = newLetter.getReplyTo();
 
@@ -876,46 +947,32 @@ void qwkreply::addRep1(FILE *rep, upl_base *node, int)
 {
     FILE *replyFile;
     upl_qwk *l = (upl_qwk *) node;
-    long count = 0;
     char linebreak = greekqwk ? ((char) 12) : ((char) 227);
 
     long headerpos = ftell(rep);
-    l->qHead.output(rep);
-
-    bool longfrom = strlen(l->qHead.from) > 25;
-    bool longto = strlen(l->qHead.to) > 25;
-    bool longsubj = strlen(l->qHead.subject) > 25;
-
-    if (longfrom)
-        fprintf(rep, "From: %s%c", l->qHead.from, linebreak);
-    if (longto)
-        fprintf(rep, "To: %s%c", l->qHead.to, linebreak);
-    if (longsubj)
-        fprintf(rep, "Subject: %s%c", l->qHead.subject, linebreak);
-    if (longfrom || longto || longsubj)
-        fprintf(rep, "%c", linebreak);
-
-    replyFile = fopen(l->fname, "rt");
-    if (replyFile) {
-
-        int c, lastsp = 0;
-        while ((c = fgetc(replyFile)) != EOF) {
-            count++;
-            if ((count > 80) && lastsp) {
-                fseek(replyFile, lastsp - count, SEEK_CUR);
-                fseek(rep, lastsp - count, SEEK_CUR);
-                c = '\n';
-            }
-            if ('\n' == c) {
-                fputc(linebreak, rep);
-                count = lastsp = 0;
-            } else {
-                fputc(c, rep);
-                if (' ' == c)
-                    lastsp = count;
-            }
+    bool unicode = baseClass->isUtf8Area(baseClass->getXNum((int)l->qHead.msgnum));
+    l->qHead.output(rep, unicode);
+    std::string fields[] = {
+        l->qHead.fullTo.empty() ? l->qHead.to : l->qHead.fullTo,
+        l->qHead.fullFrom.empty() ? l->qHead.from : l->qHead.fullFrom,
+        l->qHead.fullSubject.empty() ? l->qHead.subject : l->qHead.fullSubject};
+    const char *names[] = {"To: ", "From: ", "Subject: "};
+    bool extended = false;
+    for (int field = 0; field < 3; field++) {
+        if (fields[field].size() > 25 && (qwke || field == 2)) {
+            fprintf(rep, "%s%s%c", names[field], fields[field].c_str(), linebreak);
+            extended = true;
         }
+    }
+    if (extended) fputc(linebreak, rep);
+    if (unicode) fprintf(rep, "\001CHRS: UTF-8 4%c", linebreak);
+    replyFile = fopen(l->fname, "rb");
+    if (replyFile) {
+        std::string body; char buffer[4096]; size_t length;
+        while ((length = fread(buffer, 1, sizeof buffer, replyFile)) != 0) body.append(buffer, length);
         fclose(replyFile);
+        std::string encoded = textcodec::qwk_encode(body, unicode, linebreak);
+        fwrite(encoded.data(), 1, encoded.size(), rep);
     }
 
     fputc(linebreak, rep);
@@ -927,14 +984,14 @@ void qwkreply::addRep1(FILE *rep, upl_base *node, int)
 void qwkreply::addHeader(FILE *repFile)
 {
     char tmp[129];
-    sprintf(tmp, "%-128s", getBaseName());
+    sprintf(tmp, "%-128s", baseClass->getBaseName());
     fwrite(tmp, 128, 1, repFile);
 }
 
 void qwkreply::repFileName()
 {
     int x;
-    const char *basename = getBaseName();
+    const char *basename = baseClass->getBaseName();
 
     for (x = 0; basename[x]; x++) {
         replyPacketName[x] = tolower(basename[x]);
@@ -960,7 +1017,7 @@ bool qwkreply::getOffConfig()
     if (qwke) {
         FILE *olc;
 
-        upWorkList = new file_list(mm.res.get(UpWorkDir));
+        upWorkList = new file_list(mm->resourceObject->get(UpWorkDir));
 
         olc = upWorkList->ftryopen("todoor.ext");
         if (olc) {
@@ -970,12 +1027,12 @@ bool qwkreply::getOffConfig()
             while (!feof(olc)) {
                 myfgets(line, sizeof line, olc);
                 if (sscanf(line, "AREA %d %c", &areaQWK, &mode) == 2) {
-                    areaNo = ((qwkpack *) mm.packet)->getXNum(areaQWK) + 1;
-                    mm.areaList->gotoArea(areaNo);
+                    areaNo = ((qwkpack *) baseClass)->getXNum(areaQWK) + 1;
+                    mm->areaList->gotoArea(areaNo);
                     if (mode == 'D')
-                        mm.areaList->Drop();
+                        mm->areaList->Drop();
                     else
-                        mm.areaList->Add();
+                        mm->areaList->Add();
                 }
             }
             fclose(olc);
@@ -1000,25 +1057,25 @@ bool qwkreply::makeOffConfig()
         if (!todoor)
             return false;
     } else {
-        myname = mm.packet->getLoginName();
-        ctrlName = ((qwkpack *) mm.packet)->ctrlName();
+        myname = baseClass->getLoginName();
+        ctrlName = ((qwkpack *) baseClass)->ctrlName();
     }
 
-    int oldarea = mm.areaList->getAreaNo();
+    int oldarea = mm->areaList->getAreaNo();
 
-    int maxareas = mm.areaList->noOfAreas();
+    int maxareas = mm->areaList->noOfAreas();
     for (int areaNo = 0; areaNo < maxareas; areaNo++) {
-        mm.areaList->gotoArea(areaNo);
-        unsigned long attrib = mm.areaList->getType();
+        mm->areaList->gotoArea(areaNo);
+        unsigned long attrib = mm->areaList->getType();
 
         if (attrib & (ADDED | DROPPED)) {
             if (qwke)
                 fprintf(todoor, "AREA %s %c\r\n",
-                        mm.areaList->getShortName(), (attrib & ADDED) ?
+                        mm->areaList->getShortName(), (attrib & ADDED) ?
                         ((attrib & PERSONLY) ? 'p' : ((attrib & PERSALL)
                         ? 'g' : 'a')) : 'D');
             else {
-                ctrlMsg = new letter_header((attrib & ADDED) ?
+                ctrlMsg = new letter_header(mm, (attrib & ADDED) ?
                           "ADD" : "DROP", ctrlName, myname, "", 0, 0, 0,
                           0, areaNo, false, 0, this, bogus, false);
 
@@ -1027,18 +1084,18 @@ bool qwkreply::makeOffConfig()
                 delete ctrlMsg;
 
                 if (attrib & ADDED)
-                    mm.areaList->Drop();
+                    mm->areaList->Drop();
                 else
-                    mm.areaList->Add();
+                    mm->areaList->Add();
             }
         }
     }
-    mm.areaList->gotoArea(oldarea);
+    mm->areaList->gotoArea(oldarea);
 
     if (qwke)
         fclose(todoor);
     else
-        mm.areaList->refreshArea();
+        mm->areaList->refreshArea();
 
     return true;
 }

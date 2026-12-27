@@ -3,7 +3,7 @@
  * Blue Wave class
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1998-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1998-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "bw.h"
@@ -13,7 +13,7 @@
 // The Blue Wave methods
 // -----------------------------------------------------------------
 
-bluewave::bluewave() : pktbase()
+bluewave::bluewave(mmail *mmA) : pktbase(mmA)
 {
     persNdx = 0;
 
@@ -87,7 +87,7 @@ area_header *bluewave::getNextArea()
         ((flags_raw & INF_TO_ALL) ? PERSALL : 0) |
         ((flags_raw & INF_POST) ? 0 : READONLY));
 
-    area_header *tmp = new area_header(ID + 1, isPers ? "PERS" :
+    area_header *tmp = new area_header(mm, ID + 1, isPers ? "PERS" :
         (char *) areas[ID].areanum, isPers ? "PERSONAL" :
         (char *) areas[ID].echotag, (isPers ? "Letters addressed to you" :
         (areas[ID].title[0] ? (char *) areas[ID].title :
@@ -154,7 +154,7 @@ letter_header *bluewave::getNextLetter()
     // Y2K precaution -- the date field may not be 0-terminated:
     ftiRec.date[19] = '\0';
 
-    return new letter_header((char *) ftiRec.subject,
+    return new letter_header(mm, (char *) ftiRec.subject,
         (char *) ftiRec.to, (char *) ftiRec.from, (char *) ftiRec.date,
         0, getshort(ftiRec.replyto), letterID, getshort(ftiRec.msgnum),
         areaID, !(!(flags & MSG_NET_PRIVATE)), msglength, this, na,
@@ -167,7 +167,7 @@ void bluewave::getblk(int AreaID, long &offset, long blklen,
     bool internet, strip;
 
     internet = (areas[AreaID].network_type == INF_NET_INTERNET);
-    strip = !internet && mm.res.getInt(StripSoftCR);
+    strip = !internet && mm->resourceObject->getInt(StripSoftCR);
 
     for (long count = 0; count < blklen; count++) {
         int kar = fgetc(infile);
@@ -286,7 +286,9 @@ void bluewave::endproc(letter_header &mhead)
 
 void bluewave::findInfBaseName()
 {
-    const char *q = mm.workList->exists(".inf");
+    const char *q = mm->workList->exists(".inf");
+    if (!q || strlen(q) < 4)
+        fatalError("Missing or invalid Blue Wave .INF filename");
     size_t len = strlen(q) - 4;
     if (len > 8)
         len = 8;
@@ -338,7 +340,7 @@ void bluewave::initInf()
 
     // Areas
 
-    maxConf = (mm.workList->getSize() - infoHeaderLen) / infoAreainfoLen + 1;
+    maxConf = (mm->workList->getSize() - infoHeaderLen) / infoAreainfoLen + 1;
 
     areas = new INF_AREA_INFO[maxConf];
     mixID = new int[maxConf];
@@ -364,10 +366,10 @@ void bluewave::initMixID()
 
     FILE *mixFile = openFile("MIX");
 
-    noOfMixRecs = (int) (mm.workList->getSize() / mixStructLen);
+    noOfMixRecs = (int) (mm->workList->getSize() / mixStructLen);
     mixRecord = new MIX_REC[noOfMixRecs];
 
-    if (noOfMixRecs && !fread(mixRecord, mixStructLen, noOfMixRecs, mixFile))
+    if (!fread(mixRecord, mixStructLen, noOfMixRecs, mixFile))
         fatalError("Error reading .MIX file");
     fclose(mixFile);
 
@@ -431,7 +433,7 @@ FILE *bluewave::openFile(const char *extent)
 
     sprintf(fname, "%s.%s", packetBaseName, extent);
 
-    tmp = mm.workList->ftryopen(fname);
+    tmp = mm->workList->ftryopen(fname);
     if (!tmp) {
         sprintf(fname, "Could not open .%s file", extent);
         fatalError(fname);
@@ -444,7 +446,7 @@ const char *bluewave::oldFlagsName()
     static char xtiFileN[13];
 
     sprintf(xtiFileN, "%s.xti", packetBaseName);
-    return mm.workList->find_name(xtiFileN);
+    return xtiFileN;
 }
 
 // Read in an .XTI file
@@ -452,17 +454,17 @@ bool bluewave::readOldFlags()
 {
     FILE *xtiFile;
 
-    xtiFile = mm.workList->ftryopen(oldFlagsName());
+    xtiFile = mm->workList->ftryopen(oldFlagsName());
     if (!xtiFile)
         return false;
 
-    area_list *al = mm.areaList;
+    area_list *al = mm->areaList;
     int maxareas = al->noOfAreas();
     for (int c = 0; c < maxareas; c++) {
         al->gotoArea(c);
         if (!al->isCollection()) {
             al->getLetterList();
-            letter_list *ll = mm.letterList;
+            letter_list *ll = mm->letterList;
 
             for (int d = 0; d < ll->noOfLetter(); d++) {
                 XTI_REC xtiRec;
@@ -497,13 +499,13 @@ bool bluewave::saveOldFlags()
     if (!xtiFile)
         return false;
 
-    area_list *al = mm.areaList;
+    area_list *al = mm->areaList;
     int maxareas = al->noOfAreas();
     for (int c = 0; c < maxareas; c++) {
         al->gotoArea(c);
         if (!al->isCollection()) {
             al->getLetterList();
-            letter_list *ll = mm.letterList;
+            letter_list *ll = mm->letterList;
 
             for (int d = 0; d < ll->noOfLetter(); d++) {
                 ll->gotoLetter(d);
@@ -555,7 +557,8 @@ bwreply::upl_bw::~upl_bw()
     delete[] extsubj;
 }
 
-bwreply::bwreply() : pktreply()
+bwreply::bwreply(mmail *mmA, specific_driver *baseClassA) :
+    pktreply(mmA, baseClassA)
 {
     uplHeader = new UPL_HEADER;
 }
@@ -656,7 +659,7 @@ void bwreply::getReplies(FILE *uplFile)
 
 area_header *bwreply::getNextArea()
 {
-    return new area_header(0, "REPLY", "REPLIES",
+    return new area_header(mm, 0, "REPLY", "REPLIES",
         "Letters written by you", "Blue Wave replies",
         (COLLECTION | REPLYAREA | ACTIVE | PUBLIC | PRIVATE),
         noOfLetters, 0, 35, 71);
@@ -666,8 +669,8 @@ area_header *bwreply::getNextArea()
 int bwreply::getAreaFromTag(const char *tag)
 {
     int areaNo = 0;
-    for (int c = 0; c < mm.areaList->noOfAreas(); c++)
-        if (!strcmp(mm.areaList->getName(c), tag)) {
+    for (int c = 0; c < mm->areaList->noOfAreas(); c++)
+        if (!strcmp(mm->areaList->getName(c), tag)) {
             areaNo = c;
             break;
         }
@@ -708,7 +711,7 @@ letter_header *bwreply::getNextLetter()
             msgid = 0;
     }
 
-    letter_header *newLetter = new letter_header(current->extsubj ?
+    letter_header *newLetter = new letter_header(mm, current->extsubj ?
         current->extsubj : (char *) current->uplRec.subj,
         (char *) current->uplRec.to, (char *) current->uplRec.from,
         date, msgid, getlong(current->uplRec.replyto), currentLetter,
@@ -732,10 +735,10 @@ void bwreply::enterLetter(letter_header &newLetter,
     strncpy((char *) newList->uplRec.from, newLetter.getFrom(), 35);
     strncpy((char *) newList->uplRec.to, newLetter.getTo(), 35);
     strncpy((char *) newList->uplRec.subj, newLetter.getSubject(), 71);
-    strcpy((char *) newList->uplRec.echotag, mm.areaList->getName());
+    strcpy((char *) newList->uplRec.echotag, mm->areaList->getName());
 
-    bool usenet = mm.areaList->isUsenet();
-    bool internet = mm.areaList->isInternet();
+    bool usenet = mm->areaList->isUsenet();
+    bool internet = mm->areaList->isInternet();
 
     if (internet || usenet)
         newList->uplRec.network_type = INF_NET_INTERNET;
@@ -760,8 +763,8 @@ void bwreply::enterLetter(letter_header &newLetter,
     if (na.isSet) {
         msg_attr |= UPL_NETMAIL;
         if (na.isInternet)
-            strnzcpy((char *) newList->uplRec.net_dest,
-                     (const char *) na, 99);
+            sprintf((char *) newList->uplRec.net_dest,
+                    "%.99s", (const char *) na);
         else {
             putshort(newList->uplRec.destzone, na.zone);
             putshort(newList->uplRec.destnet, na.net);
@@ -837,24 +840,18 @@ void bwreply::addHeader(FILE *uplFile)
     strncpy((char *) newUplHeader.vernum, MM_VERNUM, 20);
     for (int c = 0; newUplHeader.vernum[c]; newUplHeader.vernum[c++] -= 10);
 
-    const char *name = sysname();
-    size_t len = strlen(name);
+    std::string reader = std::string(MM_NAME) + "/" + sysname();
+    size_t readerlen = reader.size();
+    if (readerlen >= sizeof newUplHeader.reader_name)
+        readerlen = sizeof newUplHeader.reader_name - 1;
+    memcpy(newUplHeader.reader_name, reader.data(), readerlen);
+    std::string tear = reader.size() < 17 ? reader : MM_NAME;
+    size_t tearlen = tear.size();
+    if (tearlen > sizeof newUplHeader.reader_tear) tearlen = sizeof newUplHeader.reader_tear;
+    memcpy(newUplHeader.reader_tear, tear.data(), tearlen);
 
-    if (len < 80 - sizeof(MM_NAME))
-        sprintf((char *) newUplHeader.reader_name, MM_NAME "/%s", name);
-    else
-        strcpy((char *) newUplHeader.reader_name, MM_NAME);
-
-    if (len < 16 - sizeof(MM_NAME))
-        strcpy((char *) newUplHeader.reader_tear,
-               (char *) newUplHeader.reader_name);
-    else if (len < 16 - sizeof(MM_SNAME))
-        sprintf((char *) newUplHeader.reader_tear, MM_SNAME "/%s", name);
-    else
-        strcpy((char *) newUplHeader.reader_tear, MM_NAME);
-
-    strcpy((char *) newUplHeader.loginname, mm.packet->getLoginName());
-    strcpy((char *) newUplHeader.aliasname, mm.packet->getAliasName());
+    strcpy((char *) newUplHeader.loginname, baseClass->getLoginName());
+    strcpy((char *) newUplHeader.aliasname, baseClass->getAliasName());
 
     fwrite(&newUplHeader, sizeof(UPL_HEADER), 1, uplFile);
 }
@@ -875,7 +872,7 @@ const char *bwreply::freeFileName()
 void bwreply::repFileName()
 {
     int x;
-    const char *basename = getBaseName();
+    const char *basename = baseClass->getBaseName();
 
     for (x = 0; basename[x]; x++) {
         replyPacketName[x] = tolower(basename[x]);
@@ -908,79 +905,89 @@ char *bwreply::nextLine(FILE *olc)
     return line;
 }
 
-void bwreply::getOffArea(const char *name, int &areaNo, int maxareas)
-{
-    for (int c = areaNo + 1; c < maxareas; c++) {
-        mm.areaList->gotoArea(c);
-        if (!strcmp(mm.areaList->getName(), name)) {
-            mm.areaList->Add();
-            areaNo = c;
-            break;
-        } else
-            mm.areaList->Drop();
-    }
-}
-
-void bwreply::getOLC(FILE *olc, int &areaNo, int maxareas)
-{
-    nextLine(olc);
-    while (!feof(olc)) {
-        char *line = nextLine(olc);
-
-        if (line[0] == '[') {
-            line++;
-            line[strlen(line) - 1] = '\0';
-            getOffArea(line, areaNo, maxareas);
-        }
-    }
-}
-
-void bwreply::getPDQ(FILE *olc, int &areaNo, int maxareas)
-{
-    PDQ_REC pdqrec;
-
-    fseek(olc, sizeof(PDQ_HEADER), SEEK_SET);
-
-    while (fread(&pdqrec, 1, PDQ_REC_SIZE, olc))
-        getOffArea((char *) pdqrec.echotag, areaNo, maxareas);
-}
-
 bool bwreply::getOffConfig()
 {
+    PDQ_REC pdqrec;
     FILE *olc;
-    int areaNo = -1;
-    int maxareas = mm.areaList->noOfAreas();
+#ifdef BOGUS_WARNING
+    char *line = 0;
+#else
+    char *line;
+#endif
+    bool status, oldstyle;
 
-    upWorkList = new file_list(mm.res.get(UpWorkDir));
+    upWorkList = new file_list(mm->resourceObject->get(UpWorkDir));
 
     olc = upWorkList->ftryopen(".pdq");
     if (olc)
-        getPDQ(olc, areaNo, maxareas);
+        oldstyle = true;
     else {
         olc = upWorkList->ftryopen(".olc");
-        if (olc)
-            getOLC(olc, areaNo, maxareas);
+        oldstyle = false;
     }
 
     if (olc) {
+        if (oldstyle) {
+            fseek(olc, sizeof(PDQ_HEADER), SEEK_SET);
+            if (!fread(&pdqrec, 1, PDQ_REC_SIZE, olc))
+                fatalError("Error reading .PDQ file");
+        } else {
+            nextLine(olc);
+            do
+                line = nextLine(olc);
+            while (line[0] != '[');
+        }
+
+        int areaNo = -1;
+        int maxareas = mm->areaList->noOfAreas();
+
+        do {
+            if (oldstyle)
+                line = (char *) pdqrec.echotag;
+            else {
+                line++;
+                line[strlen(line) - 1] = '\0';
+            }
+            for (int c = areaNo + 1; c < maxareas; c++) {
+                mm->areaList->gotoArea(c);
+                if (!strcmp(mm->areaList->getName(), line)) {
+                    mm->areaList->Add();
+                    areaNo = c;
+                    break;
+                } else
+                    mm->areaList->Drop();
+            }
+
+            if (oldstyle) {
+                if (!fread(&pdqrec, 1, PDQ_REC_SIZE, olc))
+                    fatalError("Error reading .PDQ file");
+            } else {
+                nextLine(olc);
+                nextLine(olc);
+                line = nextLine(olc);
+            }
+        } while (!feof(olc));
+
         fclose(olc);
         upWorkList->kill();
 
         while (++areaNo < maxareas) {
-            mm.areaList->gotoArea(areaNo);
-            mm.areaList->Drop();
+            mm->areaList->gotoArea(areaNo);
+            mm->areaList->Drop();
         }
-    }
+        status = true;
+    } else
+        status = false;
 
     delete upWorkList;
-    return olc ? true : false;
+    return status;
 }
 
 bool bwreply::makeOffConfig()
 {
     FILE *olc;
     char fname[13];
-    INF_HEADER &infoHeader = ((bluewave *) mm.packet)->getInfHeader();
+    INF_HEADER &infoHeader = ((bluewave *) baseClass)->getInfHeader();
 
     bool oldstyle = (infoHeader.ver < 3);
 
@@ -999,8 +1006,9 @@ bool bwreply::makeOffConfig()
                sizeof infoHeader.keywords);
         memcpy(pdqhead.filters, infoHeader.filters, sizeof infoHeader.filters);
         for (i = 0; i < 3; i++) {
-            strnzcpy((char *) pdqhead.macros[i],
-                     (const char *) infoHeader.macros[i], 77);
+            strncpy((char *) pdqhead.macros[i],
+                    (const char *) infoHeader.macros[i], 77);
+            pdqhead.macros[i][77] = '\0';
         }
         memcpy(pdqhead.password, infoHeader.password,
                sizeof infoHeader.password);
@@ -1015,27 +1023,27 @@ bool bwreply::makeOffConfig()
         fprintf(olc, "[Global Mail Host Configuration]\r\n"
                      "AreaChanges = ON\r\n\r\n");
 
-    int oldarea = mm.areaList->getAreaNo();
+    int oldarea = mm->areaList->getAreaNo();
 
-    int maxareas = mm.areaList->noOfAreas();
+    int maxareas = mm->areaList->noOfAreas();
     for (int x = 0; x < maxareas; x++) {
-        mm.areaList->gotoArea(x);
-        unsigned long attrib = mm.areaList->getType();
+        mm->areaList->gotoArea(x);
+        unsigned long attrib = mm->areaList->getType();
         if (!(attrib & COLLECTION) && (((attrib & ACTIVE)
             && !(attrib & DROPPED)) || (attrib & ADDED))) {
 
             if (oldstyle) {
                 PDQ_REC p;
                 memset(&p, 0, sizeof p);
-                strcpy((char *) (p.echotag), mm.areaList->getName());
+                strcpy((char *) (p.echotag), mm->areaList->getName());
                 fwrite(&p, 1, PDQ_REC_SIZE, olc);
             } else
                 fprintf(olc, "[%s]\r\nScan = %s\r\n\r\n",
-                        mm.areaList->getName(), (attrib & PERSONLY) ?
+                        mm->areaList->getName(), (attrib & PERSONLY) ?
                         "PERSONLY" : ((attrib & PERSALL) ? "PERSALL" : "ALL"));
         }
     }
-    mm.areaList->gotoArea(oldarea);
+    mm->areaList->gotoArea(oldarea);
     fclose(olc);
 
     return true;

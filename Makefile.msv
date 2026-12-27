@@ -4,21 +4,23 @@
 
 CURS_DIR = \pdcurses
 LIBS = $(CURS_DIR)\wincon\pdcurses.lib user32.lib advapi32.lib
-COMPILER = $(CC) -nologo -c -O2 -D__WIN32__
+COMPILER = $(CC) -nologo -c -O2 -EHsc -utf-8 -D__WIN32__ -DMM_WIDE -DPDC_WIDE -D_CRT_SECURE_NO_WARNINGS
 
 all:	mm
 
 O = obj
 
+CPPFLAGS = -I$(CURS_DIR)
+
 .SUFFIXES: .cc
 
 {mmail}.cc.obj::
-	$(COMPILER) $<
+	$(COMPILER) $(CPPFLAGS) $<
 
 {interfac}.cc.obj::
-	$(COMPILER) -I$(CURS_DIR) $<
+	$(COMPILER) $(CPPFLAGS) $<
 
-MOBJS = misc.$(O) resource.$(O) mmail.$(O) filelist.$(O) netadd.$(O) \
+MOBJS = ans.$(O) textcodec.$(O) misc.$(O) resource.$(O) mmail.$(O) driverl.$(O) filelist.$(O) \
 area.$(O) letter.$(O) read.$(O) compress.$(O) pktbase.$(O) bw.$(O) \
 qwk.$(O) omen.$(O) soup.$(O) opx.$(O)
 

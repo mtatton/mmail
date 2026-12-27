@@ -2,13 +2,73 @@
  * MultiMail offline mail reader
  * some low-level routines common to both sides
 
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 /* Most non-ANSI, non-curses stuff is here. */
 
 #include "interfac.h"
 #include "error.h"
+
+#if defined(__WIN32__)
+// PDCurses also defines MOUSE_MOVED. This file uses the Windows API only.
+# ifdef MOUSE_MOVED
+#  undef MOUSE_MOVED
+# endif
+# include <windows.h>
+#elif defined(HAS_UNISTD)
+# include <termios.h>
+# include <unistd.h>
+#endif
+
+struct TerminalStateData {
+#if defined(__WIN32__)
+    HANDLE input, output;
+    DWORD inputMode, outputMode;
+    UINT inputCP, outputCP;
+    CONSOLE_CURSOR_INFO cursor;
+    WORD attributes;
+    wchar_t title[1024];
+    bool hasInput, hasOutput, hasCursor, hasAttributes;
+#elif defined(HAS_UNISTD)
+    struct termios attributes;
+    bool saved;
+#endif
+};
+
+TerminalState::TerminalState() : data(new TerminalStateData())
+{
+#if defined(__WIN32__)
+    data->input = GetStdHandle(STD_INPUT_HANDLE);
+    data->output = GetStdHandle(STD_OUTPUT_HANDLE);
+    data->hasInput = GetConsoleMode(data->input, &data->inputMode) != 0;
+    data->hasOutput = GetConsoleMode(data->output, &data->outputMode) != 0;
+    data->inputCP = GetConsoleCP(); data->outputCP = GetConsoleOutputCP();
+    data->hasCursor = GetConsoleCursorInfo(data->output, &data->cursor) != 0;
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    data->hasAttributes = GetConsoleScreenBufferInfo(data->output, &info) != 0;
+    data->attributes = data->hasAttributes ? info.wAttributes : 0;
+    GetConsoleTitleW(data->title, 1024);
+#elif defined(HAS_UNISTD)
+    data->saved = tcgetattr(STDIN_FILENO, &data->attributes) == 0;
+#endif
+}
+
+TerminalState::~TerminalState()
+{
+#if defined(__WIN32__)
+    if (data->hasInput) SetConsoleMode(data->input, data->inputMode);
+    if (data->hasOutput) SetConsoleMode(data->output, data->outputMode);
+    if (data->inputCP) SetConsoleCP(data->inputCP);
+    if (data->outputCP) SetConsoleOutputCP(data->outputCP);
+    if (data->hasCursor) SetConsoleCursorInfo(data->output, &data->cursor);
+    if (data->hasAttributes) SetConsoleTextAttribute(data->output, data->attributes);
+    SetConsoleTitleW(data->title);
+#elif defined(HAS_UNISTD)
+    if (data->saved) tcsetattr(STDIN_FILENO, TCSANOW, &data->attributes);
+#endif
+    delete data;
+}
 
 extern "C" {
 #if defined(__WATCOMC__) || defined(_MSC_VER)
@@ -100,12 +160,13 @@ char *myfgets(char *s, int size, FILE *stream)
 
 int mysystem(const char *cmd)
 {
-    if (ui.on && !isendwin())
+    TerminalState terminalState;
+    if (ui && !isendwin())
         endwin();
 
 #ifdef USE_SPAWNO
-    int result = mm.res.getInt(swapOut) ?
-                 systemo(mm.res.get(BaseDir), cmd) : -1;
+    int result = mm.resourceObject->getInt(swapOut) ?
+                 systemo(mm.resourceObject->get(BaseDir), cmd) : -1;
 
     if (-1 == result)
         result = system(cmd);
@@ -117,9 +178,9 @@ int mysystem(const char *cmd)
     if (result)
         napms(2000);
 
-    if (ui.on) {
+    if (ui) {
 #ifdef PDCURSES
-        PDC_set_title(MM_NAME);
+        PDC_set_title(MM_DISPLAY_NAME);
 #endif
         keypad(stdscr, TRUE);
     }
@@ -167,12 +228,14 @@ char *mytmpnam()
 
     sprintf(name, "tmp%05ld.txt", tcount++);
 
-    return canonize(fullpath(mm.res.get(BaseDir), name));
+    return canonize(fullpath(mm.resourceObject->get(BaseDir), name));
 }
 
-void edit(const char *reply_filename)
+int edit(const char *reply_filename, bool utf8)
 {
-    mysystem2(mm.res.get(editor), reply_filename);
+    const char *command = mm.resourceObject->get(Utf8Editor);
+    if (!utf8 || !command || !*command) command = mm.resourceObject->get(editor);
+    return mysystem2(command, reply_filename);
 }
 
 #ifdef __WATCOMC__
@@ -261,8 +324,7 @@ const char *myreaddir(mystat &st)
     int result;
 
     if (first) {
-        char wildcard[] = "*";
-        handle = _findfirst(wildcard, &blk);
+        handle = _findfirst("*", &blk);
         result = (handle == -1) ? -1 : 0;
         first = false;
     } else
@@ -475,7 +537,7 @@ void Shell::out()
     refresh();
     mysystem(getenv("COMSPEC"));
 
-    ui.redraw();
+    ui->redraw();
 }
 
 #endif
@@ -493,7 +555,7 @@ ExtraPath::ExtraPath()
         fatalError("No PATH defined!");
 
     const char *orig = error.getOrigDir();
-    const char *home = mm.res.get(homeDir);
+    const char *home = mm.resourceObject->get(homeDir);
 
     size_t len = strlen(oldpath) + strlen(orig) + strlen(home) + 8;
     newpath = new char[len];

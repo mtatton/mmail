@@ -1,0 +1,63 @@
+# PLSQLWKS Basics 2: edit, find, and execute the current SQL statement.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 2
+
+type "-- F5 runs the statement containing the cursor." 0.035
+key ENTER
+type "select 'first statement' as label, 10 + 5 as value from dual;" 0.035
+key ENTER
+key ENTER
+type "-- A buffer can contain several independent statements." 0.035
+key ENTER
+type "select 'second statement' as label, 12 * 3 as value from dual;" 0.035
+sleep 4
+
+key CTRL_B
+wait "Commented line"
+sleep 5
+key CTRL_Z
+wait "Undo"
+sleep 3
+key CTRL_Y
+sleep 1
+sleep 3
+key CTRL_Z
+sleep 1
+sleep 4
+
+key F5
+wait "36"
+sleep 8
+key CTRL_HOME
+key DOWN
+sleep 3
+key F5
+wait "15"
+sleep 8
+
+key CTRL_F
+wait "Find:"
+type "statement" 0.08
+sleep 3
+key ENTER
+wait "Found \"statement\""
+sleep 5
+key CTRL_N
+sleep 1
+sleep 5
+key CTRL_P
+sleep 1
+sleep 5
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

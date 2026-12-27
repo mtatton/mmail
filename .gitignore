@@ -1,0 +1,25 @@
+# Build outputs and Python caches
+/build/
+/mm
+/mm.exe
+*.o
+*.obj
+*.py[cod]
+__pycache__/
+
+# Local mail packets, reader state and user configuration
+*.qwk
+*.QWK
+*.rep
+*.REP
+*.red
+*.RED
+/.mmailrc
+/mmail.rc
+/work*/
+/upwork*/
+
+# Generated search indexes and local implementation/diagnostic history
+/vdb/
+/worklist.sqlite*
+/warnings_errors.sqlite*

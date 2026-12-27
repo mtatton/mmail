@@ -4,7 +4,7 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@vma.bme.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -15,9 +15,10 @@ void Welcome::MakeActive()
 {
     window = new ShadowedWin(6, 50, 2, C_WBORDER);
     window->attrib(C_WELCOME1);
-    window->put(1, 7, "Welcome to " MM_NAME " Offline Reader!");
+    window->put(1, 7, "Welcome to " MM_DISPLAY_NAME " Offline Reader!");
     window->attrib(C_WELCOME2);
-    window->put(3, 2, "Copyright (c) " MM_YEAR);
+    window->put(3, 2, "Copyright (c) ");
+    window->put(3, 16, __DATE__ + 7);
     window->put(3, 21, "William McBrine, Kolossvary");
     window->put(4, 7, "Tamas, Toth Istvan, John Zero, et al.");
     window->touch();
@@ -53,14 +54,14 @@ PacketListWindow::PacketListWindow()
 
 void PacketListWindow::init()
 {
-    mychdir(mm.res.get(PacketDir));
+    mychdir(mm.resourceObject->get(PacketDir));
     char *tmp = mygetcwd();
     origDir = new oneDir(tmp, 0);
     delete[] tmp;
 
     currDir = origDir;
 
-    sorttype = mm.res.getInt(PacketSort);
+    sorttype = mm.resourceObject->getInt(PacketSort);
     newList();
     if (noFiles)            // If there are any files,
         active = noDirs;    // set active to the first one.
@@ -76,10 +77,10 @@ void PacketListWindow::newList()
 {
     delete packetList;
 
-    mm.res.set(oldPacketName, (char *) 0);
+    mm.resourceObject->set(oldPacketName, (char *) 0);
 
     const char *target = currDir->name;
-    mm.res.set(PacketDir, target);
+    mm.resourceObject->set(PacketDir, target);
 
     time(&currTime);
 
@@ -97,7 +98,8 @@ void PacketListWindow::MakeActiveCore()
 #else
         2;
 #endif
-    list_max_y = LINES - (stline + (mm.res.getInt(ExpertMode) ? 5 : 9));
+    list_max_y = LINES - (stline +
+                 (mm.resourceObject->getInt(ExpertMode) ? 5 : 9));
 
     bool usenum = false;
     int items = NumOfItems();
@@ -255,21 +257,21 @@ searchret PacketListWindow::oneSearch(int x, const char *item, int mode)
             mm.checkForReplies();
             mm.openReply();
 
-            ui.redraw();
-            ui.ReportWindow("Searching (ESC to abort)...");
+            ui->redraw();
+            ui->ReportWindow("Searching (ESC to abort)...");
 
-            mm.areaList = new area_list();
+            mm.areaList = new area_list(&mm);
             mm.areaList->getRepList();
-            mm.initRead();
+            mm.driverList->initRead();
             mm.areaList->setMode(-1);
             mm.areaList->relist();
-            ui.changestate(arealist);
-            ui.areas.setActive(-1);
-            retval = ui.areas.search(item, mode);
+            ui->changestate(arealist);
+            ui->areas.setActive(-1);
+            retval = ui->areas.search(item, mode);
             if (retval != True) {
                 active = oldactive;
                 mm.Delete();
-                ui.changestate(packetlist);
+                ui->changestate(packetlist);
             }
         } else
             active = oldactive;
@@ -296,7 +298,7 @@ bool PacketListWindow::back()
         position = currDir->position;
         active = currDir->active;
 
-        ui.redraw();
+        ui->redraw();
     } else
         end = true;
     return end;
@@ -345,7 +347,7 @@ bool PacketListWindow::extrakeys(int key)
         break;
     case 'U':
         newList();
-        ui.redraw();
+        ui->redraw();
     }
     return end;
 }
@@ -384,15 +386,15 @@ void PacketListWindow::gotoDir()
     char pathname[70];
     pathname[0] = '\0';
 
-    if (ui.savePrompt("New directory:", pathname) && pathname[0]) {
+    if (ui->savePrompt("New directory:", pathname) && pathname[0]) {
 
         if (newDir(pathname))
-            ui.redraw();
+            ui->redraw();
         else
-            ui.nonFatalError("Could not change to directory");
+            ui->nonFatalError("Could not change to directory");
 
     } else
-        ui.nonFatalError("Change cancelled");
+        ui->nonFatalError("Change cancelled");
 }
 
 void PacketListWindow::renamePacket()
@@ -406,7 +408,7 @@ void PacketListWindow::renamePacket()
         sprintf(question, "New filename for %.39s:", fname);
 
         if (getNumExt(fname) != -1)
-            strnzcpy(answer, fname, 59);
+            sprintf(answer, "%.59s", fname);
         else {
             const char *base = findBaseName(fname);
             int ext = packetList->nextNumExt(base);
@@ -414,7 +416,7 @@ void PacketListWindow::renamePacket()
             sprintf(answer, "%.55s.%03d", base, ext);
         }
 
-        if (ui.savePrompt(question, answer) && answer[0] &&
+        if (ui->savePrompt(question, answer) && answer[0] &&
             strcmp(fname, answer)) {
 
             const char *expanswer = homify(answer);
@@ -427,13 +429,13 @@ void PacketListWindow::renamePacket()
 
                 if (changeit) {
                     newList();
-                    ui.redraw();
+                    ui->redraw();
                 } else
-                    ui.nonFatalError("Rename failed");
+                    ui->nonFatalError("Rename failed");
             } else
-                ui.nonFatalError("Name already used");
+                ui->nonFatalError("Name already used");
         } else
-            ui.nonFatalError("Rename cancelled");
+            ui->nonFatalError("Rename cancelled");
     }
 }
 
@@ -446,11 +448,11 @@ void PacketListWindow::killPacket()
         sprintf(tmp, "Do you really want to delete %.90s?",
                 packetList->getName());
 
-        if (ui.WarningWindow(tmp)) {
+        if (ui->WarningWindow(tmp)) {
             packetList->kill();
             noFiles = packetList->getNoOfFiles();
         }
-        ui.redraw();
+        ui->redraw();
     }
 }
 
@@ -460,9 +462,9 @@ pktstatus PacketListWindow::OpenPacket()
     if (active < noDirs) {
 
         if (newDir(0))
-            ui.redraw();
+            ui->redraw();
         else
-            ui.nonFatalError("Could not change to directory");
+            ui->nonFatalError("Could not change to directory");
 
         return NEW_DIR;
     } else

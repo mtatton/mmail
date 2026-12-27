@@ -1,0 +1,64 @@
+# PLSQLWKS Plug-ins 2: install and use the HTML result export plug-in.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "ed as"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 3
+
+type "-- Install: python3 -m plsqlwks plugin install plugins/packages/html-export-1.0.0.plwgn" 0.025
+key ENTER
+sleep 11
+type "-- New plug-ins are enabled by default; restart PLSQLWKS after installation." 0.025
+key ENTER
+sleep 9
+type "-- HTML creates a standalone table; NULL is exported as an empty cell." 0.025
+key ENTER
+type "select level as item_no," 0.025
+key ENTER
+type "       case when level = 3 then cast(null as varchar2(20))" 0.025
+key ENTER
+type "            else 'Item ' || to_char(level, 'FM00') end as item_label," 0.025
+key ENTER
+type "       level * 10 as amount" 0.025
+key ENTER
+type "from dual" 0.025
+key ENTER
+type "connect by level <= 4;" 0.025
+sleep 12
+
+key F5
+wait "4 row(s)"
+sleep 15
+key TAB
+wait "Results grid:"
+sleep 12
+
+key ALT_O
+wait "Commands"
+type "Export result to HTML" 0.05
+wait "Export result to HTML"
+sleep 10
+key ENTER
+wait "Export rows"
+wait "Loaded rows only (default)"
+sleep 14
+key ENTER
+wait "Export result to HTML"
+sleep 12
+key BACKSPACE 40
+type "html_export_demo.html" 0.08
+wait "html_export_demo.html"
+sleep 10
+key ENTER
+wait "Exported 4 loaded row(s) to html_export_demo.html"
+sleep 30
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

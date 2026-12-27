@@ -4,14 +4,14 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@tvnet.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
 
 LetterListWindow::LetterListWindow()
 {
-    lsorttype = mm.res.getInt(LetterSort);
+    lsorttype = mm.resourceObject->getInt(LetterSort);
 }
 
 void LetterListWindow::listSave()
@@ -20,10 +20,10 @@ void LetterListWindow::listSave()
 
     int marked = !(!mm.areaList->getNoOfMarked());
 
-    int status = ui.WarningWindow("Save which?", saveopts + !marked,
+    int status = ui->WarningWindow("Save which?", saveopts + !marked,
                                    3 + marked);
     if (status) {
-        bool saveok = ui.letterwindow.Save(status);
+        bool saveok = ui->letterwindow.Save(status);
         if ((status == 1) && saveok)
             Move(KEY_DOWN);
     }
@@ -62,24 +62,45 @@ void LetterListWindow::oneLine(int i)
 
     int st = mm.letterList->getStatus();
 
-    char *p = list->lineBuf;
-    p += sprintf(p, format, (st & MS_MARKED) ? 'M' :
-                 (st & MS_SAVED) ? 's' : ' ', (st & MS_REPLIED) ? '~' : ' ',
-                 (st & MS_READ) ? '*' : ' ', mm.letterList->getMsgNum(),
-                 mm.letterList->getFrom(), mm.letterList->getTo(),
-                 stripre(mm.letterList->getSubject()));
-
-    if (mm.areaList->isCollection()) {
+    bool unicode = mm.letterList->encoding() == TextUTF8;
+    list->setTextUtf8(unicode);
+    char flags[32];
+    sprintf(flags, "%c%c%c%6ld  ", (st & MS_MARKED) ? 'M' : (st & MS_SAVED) ? 's' : ' ',
+            (st & MS_REPLIED) ? '~' : ' ', (st & MS_READ) ? '*' : ' ', mm.letterList->getMsgNum());
+    std::string row(flags);
+    const char *values[] = {mm.letterList->getFrom(), mm.letterList->getTo(), stripre(mm.letterList->getSubject()), ""};
+    int widths[] = {fromWidth, toWidth, subjectWidth, 13};
+    int extra = row.size() - 11; // A seven-digit message number takes one extra cell.
+    widths[2] = widths[2] > extra ? widths[2] - extra : 0;
+    bool collection = mm.areaList->isCollection();
+    std::string areaName;
+    if (collection) {
         const char *origArea = mm.letterList->getNewsgrps();
         if (!origArea)
             origArea = mm.areaList->getDescription(mm.letterList->getAreaID());
-        if (origArea)
-            sprintf(p - 15, " %-13.13s ", origArea);
+        if (origArea) areaName = origArea;
+        if (unicode && !textcodec::valid(areaName))
+            areaName = textcodec::to_utf8(areaName, mm.areaList->isLatin(mm.letterList->getAreaID()) ? TextLatin1 : TextCP437);
+        values[3] = areaName.c_str();
     }
+    for (int field = 0; field < (collection ? 4 : 3); ++field) {
+        if (field == 3) row += ' ';
+        std::string value(values[field]);
+        if (unicode) value = textcodec::ellipsize(value, widths[field]);
+        else if ((int)value.size() > widths[field]) {
+            int dots = widths[field] < 3 ? widths[field] : 3;
+            value = value.substr(0, widths[field] - dots) + std::string(dots, '.');
+        }
+        int used = unicode ? textcodec::width(value) : value.size();
+        row += value;
+        row.append(widths[field] - used, ' ');
+        row += ' ';
+    }
+    strcpy(list->lineBuf, row.c_str());
 
     coltype linecol = mm.letterList->isPersonal() ? C_LLPERSONAL : C_LISTWIN;
 
-    letterconv_in(list->lineBuf);
+    if (!unicode) letterconv_in(list->lineBuf);
     DrawOne(i, (st & MS_READ) ? noemph(linecol) : emph(linecol));
 }
 
@@ -91,11 +112,11 @@ searchret LetterListWindow::oneSearch(int x, const char *item, int mode)
     retval = mm.letterList->filterCheck(item) ? True : False;
 
     if (!retval && (mode == s_fulltext)) {
-        ui.changestate(letter);
-        ui.letterwindow.setPos(-1);
-        retval = ui.letterwindow.search(item);
+        ui->changestate(letter);
+        ui->letterwindow.setPos(-1);
+        retval = ui->letterwindow.search(item);
         if (retval != True)
-            ui.changestate(letterlist);
+            ui->changestate(letterlist);
     }
 
     return retval;
@@ -103,10 +124,11 @@ searchret LetterListWindow::oneSearch(int x, const char *item, int mode)
 
 void LetterListWindow::setFormat()
 {
-    char topformat[50];
-    unsigned char tot, maxFromLen, maxToLen, maxSubjLen;
+    int tot, maxFromLen, maxToLen, maxSubjLen;
 
-    tot = COLS - 19;
+    // InfoWin has COLS-6 cells: 11 flags/number cells, three separators,
+    // plus a separate 15-cell Area field for collections.
+    tot = list_max_x - 14 - (mm.areaList->isCollection() ? 15 : 0);
     maxSubjLen = tot / 2;
     tot -= maxSubjLen;
     maxToLen = tot / 2;
@@ -124,27 +146,32 @@ void LetterListWindow::setFormat()
         maxFromLen = 0;
     }
 
-    sprintf(format, "%%c%%c%%c%%6ld  %%-%d.%ds %%-%d.%ds %%-%d.%ds",
-            maxFromLen, maxFromLen, maxToLen, maxToLen, maxSubjLen,
-            maxSubjLen);
-
-    sprintf(topformat, "   Msg#%s", format + 10);
-    sprintf(topline, topformat, "From", "To", "Subject");
+    fromWidth = maxFromLen; toWidth = maxToLen; subjectWidth = maxSubjLen;
+    std::string headings("   Msg#  ");
+    const char *labels[] = {"From", "To", "Subject"};
+    int widths[] = {fromWidth, toWidth, subjectWidth};
+    for (int field = 0; field < 3; ++field) {
+        std::string label = std::string(labels[field]).substr(0, widths[field]);
+        headings += label;
+        headings.append(widths[field] - label.size(), ' ');
+        headings += ' ';
+    }
+    strcpy(topline, headings.c_str());
 }
 
 void LetterListWindow::MakeActiveCore()
 {
     static const char *llmodes[] = {"All", "Unread", "Marked"},
-                      *llsorts[] = {"subject", "number", "from", "to"};
+                      *llsorts[] = {"subject", "number", "from", "to", "date (newest first)"};
 
-    int maxbott = LINES - (mm.res.getInt(ExpertMode) ? 7 : 11);
+    int maxbott = LINES - (mm.resourceObject->getInt(ExpertMode) ? 7 : 11);
     list_max_y = (NumOfItems() < maxbott) ? NumOfItems() : maxbott;
 
     bool too_many = (NumOfItems() > list_max_y);
 
     const char *modestr = llmodes[mm.letterList->getMode()];
     const char *sortstr = llsorts[lsorttype];
-    const char *pn = mm.res.get(PacketName);
+    const char *pn = mm.resourceObject->get(PacketName);
     const char *filter = mm.letterList->getFilter();
 
     int pnlen = strlen(pn);
@@ -201,7 +228,7 @@ void LetterListWindow::MakeActive()
     topline = new char[COLS + 1];
 
     setFormat();
-    ui.areas.Select();
+    ui->areas.Select();
     MakeActiveCore();
 }
 
@@ -248,41 +275,42 @@ bool LetterListWindow::extrakeys(int key)
     case 'M':  // Toggle read/unread and marked from letterlist
         mm.letterList->setStatus(mm.letterList->getStatus() ^
                                  ((key == 'U') ? MS_READ : MS_MARKED));
-        ui.setAnyRead();
+        ui->setAnyRead();
         Move(KEY_DOWN);
         Draw();
         break;
     case 5:
     case 'E':
         if (mm.areaList->isReplyArea())
-            ui.letterwindow.KeyHandle('E');
+            ui->letterwindow.KeyHandle('E');
         else
             if (!(mm.areaList->getType() & (COLLECTION | READONLY))) {
                 if ((5 == key) || mm.areaList->isEmail())
-                    ui.addressbook();
-                ui.letterwindow.EnterLetter(mm.areaList->getAreaNo(), 'E');
+                    ui->addressbook();
+                ui->letterwindow.EnterLetter(mm.areaList->getAreaNo(), 'E');
             } else
-                ui.nonFatalError("Cannot reply there");
+                ui->nonFatalError("Cannot reply there");
         break;
     case 2:
     case 6:
     case MM_DEL:
     case 'K':
         if (mm.areaList->isReplyArea())
-            ui.letterwindow.KeyHandle(key);
+            ui->letterwindow.KeyHandle(key);
         break;
     case 'L':
         mm.letterList->relist();
         ResetActive();
-        ui.redraw();
+        ui->redraw();
         break;
     case '$':
         mm.letterList->resort();
-        ui.redraw();
+        ResetActive();
+        ui->redraw();
         break;
     case 'S':
         listSave();
-        ui.redraw();
+        ui->redraw();
     }
     return false;
 }

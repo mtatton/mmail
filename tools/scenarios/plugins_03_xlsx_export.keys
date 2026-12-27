@@ -1,0 +1,65 @@
+# PLSQLWKS Plug-ins 3: install and use the XLSX result export plug-in.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "ed as"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 3
+
+type "-- Optional XLSX support: python3 -m pip install 'plsqlwks[xlsx]'" 0.025
+key ENTER
+sleep 9
+type "-- Install: python3 -m plsqlwks plugin install plugins/packages/xlsx-export-1.0.0.plwgn" 0.025
+key ENTER
+sleep 11
+type "-- New plug-ins are enabled by default; restart PLSQLWKS after installation." 0.025
+key ENTER
+sleep 9
+type "-- XLSX preserves numeric cells and adds a filter and frozen header." 0.025
+key ENTER
+type "select level as item_no," 0.025
+key ENTER
+type "       'Item ' || to_char(level, 'FM00') as item_label," 0.025
+key ENTER
+type "       level * level as square" 0.025
+key ENTER
+type "from dual" 0.025
+key ENTER
+type "connect by level <= 12;" 0.025
+sleep 11
+
+key F5
+wait "12 row(s)"
+sleep 14
+key TAB
+wait "Results grid:"
+sleep 11
+
+key ALT_O
+wait "Commands"
+type "Export result to XLSX" 0.05
+wait "Export result to XLSX"
+sleep 9
+key ENTER
+wait "Export rows"
+wait "Loaded rows only (default)"
+sleep 13
+key ENTER
+wait "Export result to XLSX"
+sleep 11
+key BACKSPACE 40
+type "xlsx_export_demo.xlsx" 0.08
+wait "xlsx_export_demo.xlsx"
+sleep 9
+key ENTER
+wait "Exported 12 loaded row(s) to xlsx_export_demo.xlsx"
+sleep 28
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

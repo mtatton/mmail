@@ -3,11 +3,78 @@
  * miscellaneous routines (global)
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1997-2020 William McBrine <wmcbrine@gmail.com>,
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>,
                      Peter Krefting <peter@softwolves.pp.se>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "mmail.h"
+
+double messageDate(const char *text)
+{
+    if (!text || strlen(text) > 127) return 0;
+    while (isspace((unsigned char)*text)) ++text;
+    // RFC-style weekday prefix (with or without the comma).
+    bool weekday = false;
+    const char *weekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    for (int n = 0; n < 7; ++n)
+        if (!strncasecmp(text, weekdays[n], 3)) weekday = true;
+    if (strlen(text) > 4 && weekday &&
+        (text[3] == ',' || (text[3] == ' ' && isdigit((unsigned char)text[4])))) {
+        text += 4;
+        while (isspace((unsigned char)*text)) ++text;
+    }
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    int used = 0, a = 0, b = 0, c = 0;
+    char name[4] = {0};
+    if (sscanf(text, "%4d-%2d-%4d %2d:%2d%n", &a, &b, &c, &hour, &minute, &used) == 5 && used) {
+        if (a >= 1000) { year = a; month = b; day = c; }
+        else { month = a; day = b; year = c; }
+    } else {
+        used = 0;
+        if (sscanf(text, "%2d %3s %4d %2d:%2d%n", &day, name, &year, &hour, &minute, &used) != 5 || !used) {
+            used = 0;
+            if (sscanf(text, "%3s %2d %4d %2d:%2d%n", name, &day, &year, &hour, &minute, &used) != 5 || !used)
+                return 0;
+        }
+        const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        for (int n = 0; n < 12; ++n)
+            if (!strcasecmp(name, months[n])) { month = n + 1; break; }
+    }
+    const char *tail = text + used;
+    if (*tail == ':') {
+        used = 0;
+        if (sscanf(tail, ":%2d%n", &second, &used) != 1 || !used) return 0;
+        tail += used;
+    }
+    while (isspace((unsigned char)*tail)) ++tail;
+    int offset = 0;
+    if (*tail == '+' || *tail == '-') {
+        const int sign = *tail++ == '+' ? 1 : -1;
+        if (strlen(tail) < 4 || !isdigit((unsigned char)tail[0]) ||
+            !isdigit((unsigned char)tail[1]) || !isdigit((unsigned char)tail[2]) ||
+            !isdigit((unsigned char)tail[3])) return 0;
+        const int hours = (tail[0] - '0') * 10 + tail[1] - '0';
+        const int minutes = (tail[2] - '0') * 10 + tail[3] - '0';
+        if (hours > 23 || minutes > 59) return 0;
+        offset = sign * (hours * 60 + minutes) * 60;
+        tail += 4;
+    } else if (!strncasecmp(tail, "GMT", 3) || !strncasecmp(tail, "UTC", 3)) tail += 3;
+    else if (*tail == 'Z' || *tail == 'z') ++tail;
+    while (isspace((unsigned char)*tail)) ++tail;
+    // Allow an RFC trailing timezone comment, but not a partially parsed date.
+    if (*tail && !(*tail == '(' && tail[strlen(tail)-1] == ')')) return 0;
+    if (year < 100) year += year < 70 ? 2000 : 1900;
+    const bool leap = !(year % 4) && ((year % 100) || !(year % 400));
+    const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 1601 || year > 9999 || month < 1 || month > 12 || day < 1 ||
+        day > days[month-1] + ((month == 2 && leap) ? 1 : 0) ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return 0;
+    const int prior = year - 1;
+    int ordinal = prior * 365 + prior / 4 - prior / 100 + prior / 400 + day - 1;
+    for (int n = 1; n < month; ++n) ordinal += days[n-1] + ((n == 2 && leap) ? 1 : 0);
+    return double(ordinal) * 86400 + hour * 3600 + minute * 60 + second - offset;
+}
 
 // get a little-endian short, return an int
 unsigned getshort(const unsigned char *x)
@@ -96,32 +163,23 @@ unsigned long mkdostime(struct tm *unpacked)
     return packed;
 }
 
-// copy at most len chars, and null-terminate
-char *strnzcpy(char *dest, const char *source, size_t len)
-{
-    while (len-- && *source)
-        *dest++ = *source++;
-
-    *dest = '\0';
-
-    return dest;
-}
-
 // takes off the spaces from the end of a string
-void cropesp(char *st)
+char *cropesp(char *st)
 {
     char *p;
 
     for (p = st + strlen(st) - 1; (p > st) && (*p == ' '); p--);
     p[1] = '\0';
+    return st;
 }
 
 // converts spaces to underline characters
-void unspace(char *source)
+char *unspace(char *source)
 {
-    for (; *source; source++)
-        if (' ' == *source)
-            *source = '_';
+    for (unsigned c = 0; c < strlen(source); c++)
+        if (source[c] == ' ')
+            source[c] = '_';
+    return source;
 }
 
 // allocate and copy a string
@@ -289,7 +347,8 @@ const char *fromAddr(const char *source)
         size_t len = end - index;
         if (len > 99)
             len = 99;
-        strnzcpy(tmp, index, len);
+        strncpy(tmp, index, len);
+        tmp[len] = '\0';
         return tmp;
     }
     return source;
@@ -327,7 +386,8 @@ const char *fromName(const char *source)
         size_t len = end - fr;
         if (len > 99)
             len = 99;
-        strnzcpy(tmp, fr, len);
+        strncpy(tmp, fr, len);
+        tmp[len] = '\0';
         return tmp;
     }
     return source;

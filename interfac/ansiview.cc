@@ -2,10 +2,66 @@
  * MultiMail offline mail reader
  * ANSI image/text viewer
 
- Copyright 1998-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1998-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
+
+AnsPalette::AnsPalette() : blink(false)
+{
+#ifdef PDCURSES
+    blink = (termattrs() & A_BLINK) != 0;
+    PDC_set_blink(TRUE);
+#endif
+}
+
+AnsPalette::~AnsPalette()
+{
+    for (std::map<int, std::pair<short, short> >::const_iterator i=saved.begin();i!=saved.end();++i)
+        init_pair((short)i->first,i->second.first,i->second.second);
+#ifdef PDCURSES
+    PDC_set_blink(blink);
+#endif
+}
+
+chtype AnsPalette::attribute(const ans::Cell &cell)
+{
+    if (cell.technical) return ColorArray[C_LHIDDEN];
+    static const int colors[8]={COLOR_BLACK,COLOR_RED,COLOR_GREEN,COLOR_YELLOW,
+        COLOR_BLUE,COLOR_MAGENTA,COLOR_CYAN,COLOR_WHITE};
+    const ans::Style &s=cell.style;
+    int fg=colors[s.foreground&7], bg=colors[s.background&7];
+    int pair=(fg<<3)+bg;
+    if (!pair) pair=63; // Existing UI black-on-black reservation.
+    if (fg==COLOR_WHITE && bg==COLOR_WHITE) pair=128;
+    if (s.background>=8 && COLORS>=16) { bg+=8;pair=64+fg*8+(s.background&7); }
+    if (pair>=64 && pair<COLOR_PAIRS && has_colors()) {
+        if (saved.find(pair)==saved.end()) {
+            short oldfg=0,oldbg=0;
+            pair_content((short)pair,&oldfg,&oldbg);
+            saved[pair]=std::make_pair(oldfg,oldbg);
+        }
+        init_pair((short)pair,(short)fg,(short)bg);
+    } else if (pair>=64) pair=63;
+    return (has_colors()?COLOR_PAIR(pair):0) |
+        ((s.bold||s.foreground>=8)?A_BOLD:0) | (s.dim?A_DIM:0) |
+        (s.blink?A_BLINK:0) | (s.reverse?A_REVERSE:0);
+}
+
+void AnsPalette::draw(Win *win,const ans::Document &doc,int row,int screenRow,int offset,int width)
+{
+    win->attrib(C_ANSIBACK);
+    win->clreol(screenRow,0);
+    if (row<0 || (size_t)row>=doc.rows.size()) return;
+    const std::vector<ans::Cell> &cells=doc.rows[row];
+    for (int x=offset;x<(int)cells.size() && x<offset+width;++x) {
+        if (cells[x].glyph.empty()) continue;
+        // Do not split a wide glyph at the right viewport edge.
+        if (x+1<(int)cells.size() && cells[x+1].glyph.empty() && x+1>=offset+width) continue;
+        win->attrib(attribute(cells[x]));
+        win->putUtf8(screenRow,x-offset,cells[x].glyph,width-(x-offset));
+    }
+}
 
 //------------------
 // AnsiLine methods
@@ -40,26 +96,32 @@ AnsiWindow::AnsiLine *AnsiWindow::AnsiLine::getprev()
     return prev;
 }
 
-int AnsiWindow::AnsiLine::unpack(chtype *tmp)
+int AnsiWindow::AnsiLine::unpack(chtype *tmp, int capacity)
 {
+    if (capacity <= 0) return 0;
+    int count = length < capacity ? length : capacity;
     int i;
 
     if (isasc)
-        for (i = 0; i < length; i++)
+        for (i = 0; i < count; i++)
             tmp[i] = att | atext[i];
     else
-        if (length)
-            memcpy(tmp, text, length * sizeof(chtype));
+        if (count)
+            memcpy(tmp, text, count * sizeof(chtype));
 
-    for (i = length; i < COLS; i++)
+    for (i = count; i < capacity; i++)
         tmp[i] = ' ' | (C_ANSIBACK);
 
-    return length;
+    return count;
 }
 
-void AnsiWindow::AnsiLine::pack(chtype *tmp, size_t newlen)
+void AnsiWindow::AnsiLine::pack(const chtype *tmp, int newlen, int capacity)
 {
-    size_t i;
+    // Clamp signed lengths before converting them to allocation/copy sizes.
+    if (capacity < 0) capacity = 0;
+    if (newlen < 0) newlen = 0;
+    if (newlen > capacity) newlen = capacity;
+    int i;
 
     if (isasc)
         delete[] atext;
@@ -94,7 +156,18 @@ void AnsiWindow::AnsiLine::show(Win *win, int i)
             win->put(i, 0, (char *) atext, length);
         } else {
             win->attrib(0);
+#ifdef MM_WIDE
+            std::vector<chtype> cells(text, text + length);
+            if (!isoConsole) for (int col = 0; col < length; col++) {
+                unsigned long codepoint = cells[col] & A_CHARTEXT;
+                if (codepoint >= 128 && codepoint <= 255)
+                    cells[col] = (cells[col] & ~(A_CHARTEXT | A_ALTCHARSET)) |
+                        textcodec::byte_to_unicode((unsigned char)codepoint, TextCP437);
+            }
+            win->put(i, 0, &cells[0], length);
+#else
             win->put(i, 0, text, length);
+#endif
         }
     }
     win->attrib(C_ANSIBACK);
@@ -135,7 +208,7 @@ void AnsiWindow::AnsiLine::remapzero(chtype newatt)
 void StringFile::init(file_header *fromFileA)
 {
     fromFile = fromFileA;
-    srcStr = 0;
+    messageLines.clear();
     afile = 0;
 
     reset();
@@ -144,7 +217,9 @@ void StringFile::init(file_header *fromFileA)
 void StringFile::init(letter_body *msgBodyA)
 {
     fromFile = 0;
-    msgBody = msgBodyFirst = msgBodyA;
+    afile = 0;
+    messageLines = msgmetadata::read(msgBodyA);
+    ui->letterwindow.metadataRead(messageLines);
 
     reset();
 }
@@ -160,22 +235,16 @@ void StringFile::close()
 unsigned char StringFile::nextchar()
 {
     int result;
+    lastHidden = false;
 
     if (fromFile) {
         result = fgetc(afile);
         if (EOF == result)
             result = 0;
     } else {
-        result = *curpos++;
-
-        if (!result && msgBody) {
-            msgBody = msgBody->next;
-            if (msgBody) {
-                srcStr = (const unsigned char *) msgBody->getText();
-                curpos = srcStr;
-                result = *curpos++;
-            }
-        }
+        if (messageOffset >= messageText.size()) return 0;
+        lastHidden = messageHidden[messageOffset];
+        result = static_cast<unsigned char>(messageText[messageOffset++]);
     }
 
     return result;
@@ -186,12 +255,12 @@ void StringFile::backup(int c)
     if (fromFile)
         ungetc(c, afile);
     else
-        if (curpos > srcStr)
-            curpos--;
+        if (messageOffset) --messageOffset;
 }
 
-void StringFile::reset()
+void StringFile::reset(bool filtered)
 {
+    lastHidden = false;
     if (fromFile) {
         if (!afile) {
             afile = mm.workList->ftryopen(fromFile->getName());
@@ -200,18 +269,23 @@ void StringFile::reset()
         }
         fseek(afile, 0, SEEK_SET);
     } else {
-        if (msgBodyFirst) {
-            msgBody = msgBodyFirst;
-            srcStr = (const unsigned char *) msgBody->getText();
+        messageOffset = 0;
+        messageText.clear(); messageHidden.clear();
+        bool show = ui->letterwindow.extraLines();
+        for (size_t i = 0; i < messageLines.size(); ++i) {
+            const msgmetadata::Line &line = messageLines[i];
+            if (filtered && line.hidden && !show) continue;
+            std::string value = filtered ? msgmetadata::display(line) : line.text;
+            if (line.newline) value += '\n';
+            messageText += value;
+            messageHidden.insert(messageHidden.end(), value.size(), filtered && line.hidden);
         }
-        curpos = srcStr;
     }
 }
 
 bool StringFile::anyleft()
 {
-    return !(fromFile ? feof(afile) :
-           (!*curpos && (!msgBody || !msgBody->next)));
+    return fromFile ? !feof(afile) : messageOffset < messageText.size();
 }
 
 //--------------------
@@ -228,6 +302,10 @@ const int AnsiWindow::pc_colortable[8] = {COLOR_BLACK, COLOR_BLUE,
 
 void AnsiWindow::Init()
 {
+    unicodeView = messageSource = ansiAbort = anim = false;
+    moduleView = forceLegacy = false;
+    artPalette = 0;
+    artOffset = 0;
 #ifdef NCURSES_VERSION
     // Is the "PC" character set available?
     char smpch[] = "smpch";
@@ -235,14 +313,22 @@ void AnsiWindow::Init()
     useAltCharset = (result && (result != ((char *) -1)));
 #endif
     atparse = 1;
-    pipeparse = 1;
-    synparse = 1;
     avtparse = true;
     bsvparse = true;
 }
 
+void AnsiWindow::refreshEncoding()
+{
+    if (messageSource) {
+        source.init(inspectionBody(ui->letterwindow.extraLines()));
+        title = mm.letterList->getSubject();
+    }
+}
+
 void AnsiWindow::DestroyChain()
 {
+    delete artPalette;artPalette=0;
+    artwork=ans::Document();
     while (NumOfLines--)
         delete linelist[NumOfLines];
     delete[] linelist;
@@ -456,114 +542,6 @@ void AnsiWindow::athandle()
     }
 }
 
-static int celerity(unsigned char ch)
-{
-    const char *codez = "kbgcrmywdBGCRMYW";
-    int x = 0;
-
-    while (ch != codez[x] && x < 16)
-        x++;
-
-    return x;
-}
-
-void AnsiWindow::pipehandle()
-{
-    int result, code;
-    unsigned char c[3];
-
-    c[0] = source.nextchar();
-
-    switch (c[0]) {
-    case '0': case '1': case '2': case '3': case '4':
-    case '5': case '6': case '7': case '8': case '9':
-        c[1] = source.nextchar();
-        c[2] = '\0';
-
-        result = sscanf((const char *)c, "%d", &code);
-
-        if (1 == result) {
-            if (1 == pipeparse) {
-                if (16 > code) {
-                    ccf = pc_colortable[code & 7];
-                    cbr = !(!(code & 8));
-                } else {
-                    ccb = pc_colortable[code & 7];
-                    cfl = !(!(code & 8));
-                }
-
-                attrib = colorcore();
-            }
-        } else {
-            update('|');
-            update(c[0]);
-            update(c[1]);
-        }
-        break;
-    case 'k': case 'b': case 'g': case 'c':
-    case 'r': case 'm': case 'y': case 'w':
-    case 'd': case 'B': case 'G': case 'C':
-    case 'R': case 'M': case 'Y': case 'W':
-        if (1 == pipeparse) {
-            code = celerity(c[0]);
-            ccf = pc_colortable[code & 7];
-            cbr = !(!(code & 8));
-
-            attrib = colorcore();
-        }
-        break;
-    default:
-        update('|');
-        update(c[0]);
-    }
-}
-
-static int uppersyn(unsigned char ch)
-{
-    const char *codez = "KRGYBMCW";
-    int x = 0;
-
-    while (ch != codez[x] && x < 8)
-        x++;
-
-    return x;
-}
-
-void AnsiWindow::synhandle()
-{
-    unsigned char c = toupper(source.nextchar());
-
-    if (1 == synparse) {
-        switch (c) {
-        case '0': case '1': case '2': case '3': case '4':
-        case '5': case '6': case '7':
-            ccb = ansi_colortable[c - '0'];
-            break;
-        case 'K': case 'R': case 'G': case 'Y': case 'B':
-        case 'M': case 'C': case 'W':
-            ccf = ansi_colortable[uppersyn(c)];
-            break;
-        case 'H':
-            cbr = true;
-            break;
-        case 'I': case 'F':
-            cfl = true;
-            break;
-        case 'N':
-            ccf = COLOR_WHITE;
-            ccb = COLOR_BLACK;
-            cbr = false;
-            cfl = false;
-            break;
-        default:
-            update(1);
-            update(c);
-        }
-
-        attrib = colorcore();
-    }
-}
-
 void AnsiWindow::cpylow()
 {
     if (cpy < 0)
@@ -650,8 +628,16 @@ void AnsiWindow::escfig()
 
     case ';':                   // parameter separator
         {
-            strcat(escparm, (const char *)a);
-            escfig();
+            if(strlen(escparm)<sizeof(escparm)-2) {
+                strcat(escparm, (const char *)a);
+                escfig();
+            } else {
+                // Keep legacy at-code/AVATAR fallback bounded as well.
+                while(source.anyleft()) {
+                    unsigned char c=source.nextchar();
+                    if(c>='@' && c<='~')break;
+                }
+            }
         }
     }
 }
@@ -705,7 +691,7 @@ void AnsiWindow::posreset()
 void AnsiWindow::checkpos()
 {
     if (cpy != lpy) {
-        curr->pack(chtmp, tlen);
+        curr->pack(chtmp, tlen, COLS);
 
         if (cpy > lpy) {
             for (; lpy != cpy; lpy++)           // move down and
@@ -719,7 +705,7 @@ void AnsiWindow::checkpos()
         if ((cpy + 1) > (NumOfLines - baseline))
             NumOfLines = cpy + baseline + 1;
 
-        tlen = curr->unpack(chtmp);
+        tlen = curr->unpack(chtmp, COLS);
     }
 }
 
@@ -849,6 +835,28 @@ void AnsiWindow::update(unsigned char c)
     }
 }
 
+void AnsiWindow::MakeUnicodeChain()
+{
+    source.reset();
+    std::string raw;
+    std::vector<bool> metadata;
+    while (source.anyleft()) {
+        raw += char(source.nextchar()); metadata.push_back(source.isMetadata());
+    }
+    ans::Options options;
+#if defined(PDCURSES) && defined(__WIN32__)
+    options.narrowWide=true;
+#endif
+    TextEncoding encoding=messageSource ? mm.letterList->encoding() : isLatin ? TextLatin1 : TextCP437;
+    artwork=ans::render(raw,encoding,options,metadata);
+    artPalette=new AnsPalette();
+    NumOfLines=artwork.rows.size();
+    linelist=new AnsiLine *[NumOfLines];
+    for(int i=0;i<NumOfLines;++i) linelist[i]=new AnsiLine();
+    artOffset=artOffset>artwork.columns-COLS?artwork.columns-COLS:artOffset;
+    if(artOffset<0)artOffset=0;
+}
+
 void AnsiWindow::ResetChain()
 {
     head = new AnsiLine();
@@ -862,6 +870,34 @@ void AnsiWindow::ResetChain()
 
 void AnsiWindow::MakeChain()
 {
+    source.reset();
+    bool legacy=isbsv;
+    std::string probe;
+    while(source.anyleft()) {
+        unsigned char byte=source.nextchar();
+        if(!source.isMetadata()) {
+            probe+=char(byte);
+            if(byte==22 || byte==25)legacy=true;
+        }
+    }
+    if (atparse && (probe.find("@X")!=std::string::npos || probe.find("@CLS")!=std::string::npos)) legacy=true;
+    moduleView=!forceLegacy && !legacy;
+    unicodeView=moduleView;
+    if (moduleView) {
+        if (!anim) MakeUnicodeChain();
+        else {
+            // Replay rows from the shared document; source bytes stay untouched.
+            for(size_t row=0;row<artwork.rows.size() && !ansiAbort;++row) {
+                if(row>=(size_t)(LINES-1)) animtext->wscroll(1);
+                int target=row<(size_t)(LINES-1)?(int)row:LINES-2;
+                artPalette->draw(animtext,artwork,row,target,artOffset,COLS);
+                animtext->update();
+                if(animtext->keypressed()!=ERR)ansiAbort=true;
+                napms(10);
+            }
+        }
+        return;
+    }
     unsigned char c;
     unsigned int blen = 1;
 
@@ -869,7 +905,7 @@ void AnsiWindow::MakeChain()
     if (!anim) {
         ResetChain();
         chtmp = new chtype[COLS];
-        curr->unpack(chtmp);
+        curr->unpack(chtmp, COLS);
     }
     attrib = C_ANSIBACK;
     colreset();
@@ -897,7 +933,16 @@ void AnsiWindow::MakeChain()
             blen = 2;
         }
 #endif
-        if (bsvparse && isbsv) {
+        if (messageSource && source.isMetadata()) {
+            chtype previous = attrib;
+            attrib = ColorArray[C_LHIDDEN];
+            if (c == '\n') { cpy++; cpx = 0; }
+            else if (c == '\t') {
+                int spaces = 8 - cpx % 8;
+                while (spaces--) update(' ');
+            } else update(c);
+            attrib = previous;
+        } else if (bsvparse && isbsv) {
             pc_colorset(source.nextchar());
             if (!c)
                 c = ' ';
@@ -906,18 +951,11 @@ void AnsiWindow::MakeChain()
             blen -= 2;
         } else
             switch (c) {
-            case 1:
-                if (mm.synchro) {
-                    if (synparse) {
-                        synhandle();
-                        break;
-                    }
-                } else {                // hidden lines (in pos 0)
-                    if (!cpx) {
-                        do
-                            c = source.nextchar();
-                        while (source.anyleft() && (c != '\n'));
-                    }
+            case 1:                     // hidden lines (in pos 0)
+                if (!cpx) {
+                    do
+                        c = source.nextchar();
+                    while (source.anyleft() && (c != '\n'));
                 }
             case 0:
                 break;
@@ -971,14 +1009,8 @@ void AnsiWindow::MakeChain()
                 }
                 break;
             case '@':
-                if (atparse)
+                if (atparse) {
                     athandle();
-                else
-                    update('@');
-                break;
-            case '|':
-                if (pipeparse) {
-                    pipehandle();
                     break;
                 }
             default:
@@ -988,7 +1020,7 @@ void AnsiWindow::MakeChain()
     } while (c && !ansiAbort && blen);
 
     if (!anim) {
-        curr->pack(chtmp, tlen);
+        curr->pack(chtmp, tlen, COLS);
         delete[] chtmp;
 
         if (!ansiAbort) {
@@ -1007,25 +1039,36 @@ void AnsiWindow::MakeChain()
 
 void AnsiWindow::statupdate(const char *intro)
 {
+    statbar->setUtf8(unicodeView);
     static const char *helpmsg = "F1 or ? - Help ", *mainstat = " ANSI View";
-    char *tmp = new char[COLS + 1];
-    const char *pn = mm.res.get(PacketName);
-    bool expert = mm.res.getInt(ExpertMode);
-
-    int pnlen = strlen(pn);
-    if (pnlen > 20)
-        pnlen = 20;
-
-    int maxw = COLS - pnlen - (expert ? 16 : 31);
-    sprintf(tmp, " %.*s |%s: %-*.*s %s", pnlen, pn, (intro ? intro : mainstat),
-            maxw, maxw, title, expert ? "" : helpmsg);
+    const char *pn = mm.resourceObject->get(PacketName);
+    bool expert = mm.resourceObject->getInt(ExpertMode);
+    std::string packet = unicodeView ? textcodec::columns(textcodec::clean(pn), 20) : std::string(pn).substr(0, 20);
+    std::string prefix = " " + packet + " |" + (intro ? intro : mainstat) + ": ";
+    std::string suffix = messageSource ? ui->letterwindow.metadataStatus() : "";
+    if(moduleView && artwork.truncated)suffix+=" [truncated]";
+    int prefixWidth = unicodeView ? textcodec::width(prefix) : (int)prefix.size();
+    if (!expert && prefixWidth + (int)suffix.size() + (int)strlen(helpmsg) + 4 <= COLS)
+        suffix += helpmsg;
+    int prefixLimit = COLS - (int)suffix.size() - 1;
+    if (prefixLimit < 0) prefixLimit = 0;
+    prefix = unicodeView ? textcodec::columns(prefix, prefixLimit) : prefix.substr(0, prefixLimit);
+    prefixWidth = unicodeView ? textcodec::width(prefix) : (int)prefix.size();
+    int maxw = COLS - prefixWidth - (int)suffix.size() - 1;
+    if (maxw < 0) maxw = 0;
+    std::string decodedTitle=title;
+    if(moduleView && (!messageSource || mm.letterList->encoding()!=TextUTF8))
+        decodedTitle=textcodec::to_utf8(title,isLatin?TextLatin1:TextCP437);
+    std::string label = unicodeView ? textcodec::columns(decodedTitle, maxw) : title.substr(0, maxw);
+    int used = unicodeView ? textcodec::width(label) : (int)label.size();
+    std::string status = prefix + label + std::string(maxw - used, ' ') + suffix;
 
     statbar->cursor_on();
-    statbar->put(0, 0, tmp);
+    int drawn = statbar->put(0, 0, status.c_str());
+    statbar->clreol(0, drawn);
     statbar->update();
     statbar->cursor_off();
 
-    delete[] tmp;
 }
 
 void AnsiWindow::animate()
@@ -1057,12 +1100,16 @@ void AnsiWindow::animate()
 
 void AnsiWindow::oneLine(int i)
 {
+    if (moduleView) {
+        artPalette->draw(text,artwork,position+i,i,artOffset,COLS);
+        return;
+    }
     linelist[position + i]->show(text, i);
 }
 
 void AnsiWindow::lineCount()
 {
-    char tmp[44];
+    char tmp[64];
     int percent = ((long) position + y) * 100 / NumOfLines;
     if (percent > 100)
         percent = 100;
@@ -1079,16 +1126,20 @@ void AnsiWindow::DrawBody()
     for (int i = 0; i < y; i++)
         if ((position + i) < NumOfLines)
             oneLine(i);
-        else
+        else {
+            text->attrib(C_ANSIBACK);
             text->clreol(i, 0);
+        }
 }
 
 void AnsiWindow::set(letter_body *ansiSource, const char *winTitle,
                      bool latin)
 {
+    messageSource = true;
     source.init(ansiSource);
 
     position = 0;
+    artOffset = 0;forceLegacy=false;
     isLatin = latin;
     title = winTitle;
     isbsv = false;
@@ -1096,9 +1147,11 @@ void AnsiWindow::set(letter_body *ansiSource, const char *winTitle,
 
 void AnsiWindow::set(file_header *f, const char *winTitle, bool latin)
 {
+    messageSource = false;
     source.init(f);
 
     position = 0;
+    artOffset = 0;forceLegacy=false;
     isLatin = latin;
     title = winTitle;
 
@@ -1120,7 +1173,7 @@ void AnsiWindow::MakeActive()
     oldAbort = ansiAbort;
 
     char *tmp = new char[COLS + 1];
-    i = sprintf(tmp, " " MM_TOPHEADER, sysname());
+    i = sprintf(tmp, " " MM_TOPHEADER);
     for (; i < COLS; i++)
         tmp[i] = ' ';
     tmp[i] = '\0';
@@ -1135,17 +1188,22 @@ void AnsiWindow::MakeActive()
     for (i = 0; i < 64; i++)
         colorsused[i] = false;
 
-    colorsused[PAIR_NUMBER(C_LBOTTSTAT)] = 1;  //don't remap stat bars
+    colorsused[PAIR_NUMBER(ColorArray[C_LBOTTSTAT])] = true;
 
     oldcolorx = oldcolory = 0;
 
-    init_pair(((COLOR_WHITE) << 3) + (COLOR_WHITE), COLOR_WHITE, COLOR_WHITE);
-
     MakeChain();
+
+    if (!moduleView)
+        init_pair(((COLOR_WHITE) << 3) + (COLOR_WHITE), COLOR_WHITE, COLOR_WHITE);
+
+    int lastPosition = NumOfLines > y ? NumOfLines - y : 0;
+    if (position < 0) position = 0;
+    if (position > lastPosition) position = lastPosition;
 
     // This deals with the unavailability of color pair 0:
 
-    if (colorsused[0]) {    // assumes COLOR_BLACK == 0
+    if (!moduleView && colorsused[0]) {    // assumes COLOR_BLACK == 0
 
         // Find an unused color pair for black-on-black:
 
@@ -1164,7 +1222,7 @@ void AnsiWindow::MakeActive()
                 linelist[i]->remapzero(COL(oldcolorx, oldcolory));
     }
 #ifdef PDCURSES
-    PDC_set_blink(TRUE);
+    if (!moduleView) PDC_set_blink(TRUE);
 #endif
 
     DrawBody();
@@ -1178,7 +1236,7 @@ void AnsiWindow::Delete()
     ansiAbort = true;
 
 #ifdef PDCURSES
-    PDC_set_blink(FALSE);
+    if (!moduleView) PDC_set_blink(FALSE);
 #endif
     // Restore remapped color pairs:
 
@@ -1216,8 +1274,13 @@ searchret AnsiWindow::search(const char *item)
             break;
         }
 
-        linelist[n]->unpacktext(buffer);
-        found = searchstr(buffer, item) ? True : False;
+        if (unicodeView) {
+            std::string row=artwork.line(n);
+            found = searchstr(row.c_str(), item) ? True : False;
+        } else {
+            linelist[n]->unpacktext(buffer);
+            found = searchstr(buffer, item) ? True : False;
+        }
 
         if (found == True) {
             position = n;
@@ -1239,18 +1302,18 @@ void AnsiWindow::Save()
     if (keepname[0])
         strcpy(filename, keepname);
     else {
-        sprintf(filename, "%.8s.ans", title);
+        sprintf(filename, "%.8s.ans", title.c_str());
         unspace(filename);
     }
 
     strcpy(oldfname, filename);
 
-    if (ui.savePrompt("Save to file:", filename)) {
-        mychdir(mm.res.get(SaveDir));
+    if (ui->savePrompt("Save to file:", filename)) {
+        mychdir(mm.resourceObject->get(SaveDir));
         fd = fopen(homify(filename), "at");
         if (fd) {
             unsigned char c;
-            source.reset();
+            source.reset(false);
             do {
                 c = source.nextchar();
                 if (c)
@@ -1261,17 +1324,39 @@ void AnsiWindow::Save()
             char tmp[142];
 
             sprintf(tmp, "%s: Save failed", filename);
-            ui.nonFatalError(tmp);
+            ui->nonFatalError(tmp);
         }
         if (strcmp(filename, oldfname))
             strcpy(keepname, filename);
     } else
-        ui.nonFatalError("Save aborted");
+        ui->nonFatalError("Save aborted");
 }
 
 void AnsiWindow::KeyHandle(int key)
 {
     switch (key) {
+    case '[':
+    case ']':
+        if(moduleView) {
+            int limit=artwork.columns>COLS?artwork.columns-COLS:0;
+            artOffset+=key=='['?-1:1;
+            if(artOffset<0)artOffset=0;
+            if(artOffset>limit)artOffset=limit;
+            DrawBody();
+        }
+        break;
+    case MM_F4:
+        if(messageSource) { ui->letterwindow.toggleAnsi();ui->redraw(true); }
+        break;
+    case 'X':
+    case 'H':
+    case MM_F3:
+        if (messageSource) {
+            ui->letterwindow.toggleExtraLines();
+            refreshEncoding();
+            ui->redraw();
+        }
+        break;
 #ifdef USE_MOUSE
     case MM_MOUSE:
         if (0 == mm_mouse_event.y)
@@ -1322,7 +1407,7 @@ void AnsiWindow::KeyHandle(int key)
         if (position < NumOfLines)
             DrawBody();
         else
-            ui.setKey('\n');
+            ui->setKey('\n');
         break;
     case 'F':
     case MM_NPAGE:
@@ -1338,39 +1423,30 @@ void AnsiWindow::KeyHandle(int key)
     case 1:
         animate();
         break;
-    case '1':
-        synparse++;
-        if (3 == synparse)
-            synparse = 0;
-        ui.redraw();
-        break;
     case 'S':
         Save();
         DrawBody();
         break;
     case '@':
+        forceLegacy=true;
         atparse++;
         if (3 == atparse)
             atparse = 0;
-        ui.redraw();
-        break;
-    case '|':
-        pipeparse++;
-        if (3 == pipeparse)
-            pipeparse = 0;
-        ui.redraw();
+        ui->redraw();
         break;
     case 22:
+        forceLegacy=true;
         avtparse = !avtparse;
-        ui.redraw();
+        ui->redraw();
         break;
     case 2:
+        forceLegacy=true;
         bsvparse = !bsvparse;
-        ui.redraw();
+        ui->redraw();
         break;
     case MM_F1:
     case '?':
-        ui.changestate(ansi_help);
+        ui->changestate(ansi_help);
     }
     text->delay_update();
 }

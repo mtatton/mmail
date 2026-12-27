@@ -1,0 +1,80 @@
+# PLSQLWKS Basics 4: supply a bind value and inspect a multi-row result.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 2
+
+type "-- Bind values are prompted once and passed safely to Oracle." 0.035
+key ENTER
+type "-- This value controls how many demonstration rows are returned." 0.035
+key ENTER
+type "-- F10 views a cell; F8 changes mode; F7 changes the layout." 0.035
+key ENTER
+type "select level as item_no," 0.035
+key ENTER
+type "       :row_count as requested_rows," 0.035
+key ENTER
+type "       level * level as square" 0.035
+key ENTER
+type "from dual" 0.035
+key ENTER
+type "connect by level <= :row_count;" 0.035
+sleep 4
+key F5
+wait "Value for :row_count"
+sleep 5
+type "12" 0.2
+sleep 3
+key ENTER
+wait "12 row(s)"
+sleep 8
+
+key TAB
+wait "Results grid:"
+sleep 5
+key PAGE_DOWN
+sleep 5
+key CTRL_END
+sleep 1
+sleep 4
+key END
+sleep 1
+sleep 5
+
+key ALT_O
+wait "Commands"
+type "view selected cell" 0.06
+sleep 5
+key ENTER
+wait "Column: SQUARE"
+sleep 7
+key ESC
+wait "Viewed SQUARE"
+sleep 4
+key F8
+wait "Results row detail:"
+sleep 7
+key F8
+wait "Results grid:"
+sleep 6
+
+key F7
+wait "Data grid fullscreen"
+sleep 7
+key F7
+wait "Results pane: editor fullscreen"
+sleep 7
+key F7
+wait "Results pane: 2/3 editor, 1/3 data grid"
+sleep 7
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

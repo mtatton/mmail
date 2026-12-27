@@ -3,7 +3,7 @@
  * mmail class
 
  Copyright 1996 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1998-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1998-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #ifndef MMAIL_H
@@ -54,7 +54,7 @@ enum {MS_READ = 1, MS_REPLIED = 2, MS_MARKED = 4, MS_PERSTO = 8,
       MS_PERSFROM = 0x10, MS_SAVED = 0x20};
 
 // For letter_list::sort
-enum {LS_SUBJ, LS_MSGNUM, LS_FROM, LS_TO};
+enum {LS_SUBJ, LS_MSGNUM, LS_FROM, LS_TO, LS_NEWEST};
 
 enum pktstatus {PKT_OK, UNCOMP_FAIL, PTYPE_UNK, NEW_DIR, PKT_NOFILES,
                 PKT_UNFOUND};
@@ -70,6 +70,7 @@ class letter_header;
 class letter_list;
 class specific_driver;
 class reply_driver;
+class driver_list;
 class read_class;
 
 class net_address
@@ -92,18 +93,17 @@ class net_address
 
 class mmail
 {
-    void detect_and_open();
  public:
-    resource res;
+    resource *resourceObject;
     file_list *workList;
+    driver_list *driverList;
     area_list *areaList;
     letter_list *letterList;
     specific_driver *packet;
     reply_driver *reply;
-    read_class *packet_read;
-    read_class *reply_read;
-    bool synchro;
 
+    mmail();
+    ~mmail();
     pktstatus selectPacket(const char *);
     void Delete();
     bool saveRead();
@@ -112,10 +112,6 @@ class mmail
     void deleteReplies();
     void openReply();
     bool getOffConfig();
-    void initRead();
-    specific_driver *getDriver(int);
-    read_class *getReadObject(specific_driver *);
-    int getOffset(specific_driver *);
 };
 
 class file_header
@@ -174,7 +170,6 @@ class file_list
     void addItem(file_header **, const char *, int &);
 
     char *expandName(const char *);
-    const char *find_name(const char *);
     FILE *ftryopen(const char *);
     void kill();
     int nextNumExt(const char *);
@@ -184,59 +179,71 @@ class file_list
 
 class area_header
 {
+    mmail *mm;
     specific_driver *driver;
     const char *shortName, *name, *description, *areaType;
     unsigned long type;
     int noOfLetters, noOfPersonal, noOfReplies, num, maxtolen, maxsublen;
  public:
-    area_header(int, const char *, const char *, const char *,
+    area_header(mmail *, int, const char *, const char *, const char *,
                 const char *, unsigned long, int, int, int, int);
-    const char *getShortName() const;
-    const char *getName() const;
-    const char *getDescription() const;
-    const char *getAreaType() const;
-    const char *getTear();
-    unsigned long getType() const;
-    int getNoOfLetters() const;
-    int getNoOfUnread();
-    int getNoOfMarked();
-    int getNoOfPersonal() const;
-    bool getUseAlias() const;
-    bool isCollection() const;
-    bool isReplyArea() const;
-    bool isNetmail() const;
-    bool isInternet() const;
-    bool isEmail() const;
-    bool isUsenet() const;
-    bool isLatin() const;
-    bool isReadOnly() const;
-    bool hasTo() const;
-    bool hasPublic() const;
-    bool hasPrivate() const;
-    int maxToLen() const;
-    int maxSubLen() const;
-    bool hasOffConfig() const;
-    void Add();
-    void Drop();
-    void addReply();
-    void killReply();
+    inline const char *getShortName() const;
+    inline const char *getName() const;
+    inline const char *getDescription() const;
+    inline const char *getAreaType() const;
+    inline const char *getTear();
+    inline unsigned long getType() const;
+    inline int getNoOfLetters() const;
+    inline int getNoOfUnread();
+    inline int getNoOfMarked();
+    inline int getNoOfPersonal() const;
+    inline bool getUseAlias() const;
+    inline bool isCollection() const;
+    inline bool isReplyArea() const;
+    inline bool isNetmail() const;
+    inline bool isInternet() const;
+    inline bool isEmail() const;
+    inline bool isUsenet() const;
+    inline bool isLatin() const;
+    TextEncoding encoding() const;
+    bool supportsUtf8() const;
+    bool toggleUtf8();
+    inline bool isReadOnly() const;
+    inline bool hasTo() const;
+    inline bool hasPublic() const;
+    inline bool hasPrivate() const;
+    inline int maxToLen() const;
+    inline int maxSubLen() const;
+    inline bool hasOffConfig() const;
+    inline void Add();
+    inline void Drop();
+    inline void addReply();
+    inline void killReply();
     bool isActive() const;
 };
 
 class area_list
 {
+    mmail *mm;
     area_header **areaHeader;
     int no, noActive, current, *activeHeader;
     int almode;
     char *filter;
+    std::vector<double> latestDates;
+    std::vector<std::vector<double> > messageDates;
+    bool datesReady;
+    void sortActive();
+    void cacheDates();
  public:
-    area_list();
+    area_list(mmail *);
     ~area_list();
     bool relist();
     int getRepList();
     void updatePers();
+    void noteDate(int, int, double);
 
     const char *getShortName() const;
+    const char *getShortName(int) const;
     const char *getName() const;
     const char *getName(int);
     const char *getDescription() const;
@@ -257,6 +264,10 @@ class area_list
     bool isUsenet() const;
     bool isLatin() const;
     bool isLatin(int);
+    TextEncoding encoding() const;
+    TextEncoding encoding(int) const;
+    std::vector<int> utf8Targets(int) const;
+    bool toggleUtf8(int);
     bool isReadOnly() const;
     bool hasTo() const;
     bool hasPublic() const;
@@ -307,6 +318,7 @@ class letter_body
 
 class letter_header
 {
+    driver_list *dl;
     read_class *readO;
     specific_driver *driver;
     char *subject, *to, *from, *date, *msgid, *newsgrps, *follow, *reply;
@@ -317,8 +329,12 @@ class letter_header
     long msgNum;
     net_address netAddr;
     bool charset, qpenc;
+    mmail *owner;
+    double dateKey;
+    int packetOrder;
+    void updatePersonal();
  public:
-    letter_header(const char *, const char *, const char *,
+    letter_header(mmail *, const char *, const char *, const char *,
         const char *, const char *, long, int, long, int, bool,
         int, specific_driver *, net_address &, bool = false,
         const char * = 0, const char * = 0, const char * = 0, bool = false);
@@ -337,6 +353,9 @@ class letter_header
     const char *getTo() const;
     const char *getFrom() const;
     const char *getDate() const;
+    double getDateKey() const { return dateKey; }
+    int getPacketOrder() const { return packetOrder; }
+    void setPacketOrder(int n) { packetOrder = n; }
     const char *getMsgID() const;
     const char *getNewsgrps() const;
     const char *getFollow() const;
@@ -344,26 +363,30 @@ class letter_header
     net_address &getNetAddr();
     long getReplyTo() const;
     bool getPrivate() const;
-    letter_body *getBody();
+    inline letter_body *getBody();
+    void refreshHeader();
     int getLetterID() const;
     int getAreaID() const;
-    long getMsgNum() const;
-    int getLength() const;
-    bool isPersonal() const;
-    bool isLatin() const;
+    inline long getMsgNum() const;
+    inline int getLength() const;
+    inline bool isPersonal() const;
+    inline bool isLatin() const;
     bool isQP() const;
 
     void setLatin(bool);
+    TextEncoding encoding() const;
     void setQP(bool);
 
-    bool getRead();
-    void setRead();
-    int getStatus();
-    void setStatus(int);
+    inline bool getRead();
+    inline void setRead();
+    inline int getStatus();
+    inline void setStatus(int);
 };
 
 class letter_list
 {
+    mmail *mm;
+    driver_list *dl;
     specific_driver *driver;
     read_class *readO;
     letter_header **letterHeader;
@@ -378,10 +401,11 @@ class letter_list
     void cleanup();
     void sort();
  public:
-    letter_list(int, unsigned long);
+    letter_list(mmail *, int, unsigned long);
     ~letter_list();
     void relist();
     void resort();
+    void refreshOrder();
     int getMode() const;
     void setMode(int);
 
@@ -403,6 +427,7 @@ class letter_list
     bool isPersonal() const;
     bool isLatin() const;
     bool isQP() const;
+    TextEncoding encoding() const;
 
     void setQP(bool);
 
@@ -412,6 +437,7 @@ class letter_list
     void setRead();
 
     void rrefresh();
+    void refreshHeaders(int);
     bool findMsgNum(long);
     bool findReply(int, long);
     int noOfLetter() const;
@@ -423,6 +449,25 @@ class letter_list
     const char *getFilter() const;
     void setFilter(const char *);
     const char *filterCheck(const char *);
+};
+
+class driver_list
+{
+    struct driver_struct {
+        specific_driver *driver;
+        read_class *read;
+    } driverList[2];
+
+    int noOfDrivers;
+ public:
+    driver_list(mmail *);
+    ~driver_list();
+    void initRead();
+    int getNoOfDrivers() const;
+    specific_driver *getDriver(int);
+    reply_driver *getReplyDriver();
+    read_class *getReadObject(specific_driver *);
+    int getOffset(specific_driver *);
 };
 
 class read_class
@@ -441,11 +486,13 @@ class read_class
 
 class main_read_class : public read_class
 {
+    mmail *mm;
+    resource *ro;
     specific_driver *driver;
     int noOfAreas, **readStore, *noOfLetters;
     bool hasPersArea, hasPersNdx;
  public:
-    main_read_class(specific_driver *);
+    main_read_class(mmail *, specific_driver *);
     ~main_read_class();
     void init();
     void setRead(int, int, bool);
@@ -461,7 +508,7 @@ class main_read_class : public read_class
 class reply_read_class: public read_class
 {
  public:
-    reply_read_class(specific_driver *);
+    reply_read_class(mmail *, specific_driver *);
     ~reply_read_class();
     void init();
     void setRead(int, int, bool);
@@ -476,6 +523,10 @@ class reply_read_class: public read_class
 class specific_driver
 {
  public:
+    virtual void refreshHeader(letter_header &) {}
+    virtual bool supportsUtf8Area(int) { return false; }
+    virtual bool isUtf8Area(int) { return false; }
+    virtual bool toggleUtf8Area(int) { return false; }
     virtual ~specific_driver();
     virtual bool hasPersArea() = 0;
     virtual bool hasPersonal() = 0;
@@ -493,6 +544,7 @@ class specific_driver
     virtual const char *getLoginName() = 0;
     virtual const char *getAliasName() = 0;
     virtual const char *getBBSName() = 0;
+    virtual const char *getBaseName() { return getBBSName(); }
     virtual const char *getSysOpName() = 0;
     virtual const char *getBBSProg() = 0;
     virtual const char *getDoorProg() = 0;
@@ -500,7 +552,6 @@ class specific_driver
     virtual file_header *getGoodbye() = 0;
     virtual file_header **getBulletins() = 0;
     virtual const char *getTear(int) = 0;
-    virtual const char *getBaseName() = 0;
 };
 
 class reply_driver : public specific_driver
@@ -520,7 +571,5 @@ class reply_driver : public specific_driver
 
 // Letter sort type flag
 extern int lsorttype;
-
-extern mmail mm;
 
 #endif

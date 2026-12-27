@@ -3,7 +3,7 @@
  * QWK
 
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #ifndef QWK_H
@@ -15,6 +15,8 @@
 
 // Offset of the "chunks" field, so it can be written separately
 #define CHUNK_OFFSET 116
+
+#define getQfield(d, s, l) { strncpy(d, s, l); d[l] = '\0'; }
 
 class qheader {
     struct qwkmsg_header {
@@ -35,7 +37,8 @@ class qheader {
     };
 
  public:
-    char from[72], to[72], subject[72], date[15];
+    char from[26], to[26], subject[72], date[15];
+    std::string fullFrom, fullTo, fullSubject;
     long msglen;
     int origArea;
     long msgnum, refnum;
@@ -43,9 +46,8 @@ class qheader {
 
     bool init(FILE *);
     bool init_short(FILE *);
-    void output(FILE *);
+    void output(FILE *, bool = false);
     void set_length(FILE *, long, long);
-    void get_field(char *, const char *, size_t);
 };
 
 class qwkpack : public pktbase
@@ -53,6 +55,23 @@ class qwkpack : public pktbase
     char newsfile[1][13];
     char controlname[26];
     bool qwke, greekqwk;
+
+    struct header_extensions {
+        std::string fields[3];
+        bool present[3];
+        long skip;
+        header_extensions() : skip(0) { present[0] = present[1] = present[2] = false; }
+    };
+    struct header_metadata {
+        qheader fixed;
+        header_extensions modes[2];
+        bool valid;
+        header_metadata() : fixed(), valid(false) {}
+    };
+    // Cache immutable packet metadata, never strings inherited from a prior view.
+    std::map<std::pair<int, int>, header_metadata> headers;
+    header_metadata &metadata(int, int);
+    header_extensions readExtensions(long, bool);
 
     unsigned long MSBINtolong(unsigned const char *);
     void readControlDat();
@@ -65,7 +84,11 @@ class qwkpack : public pktbase
     void postfirstblk(unsigned char *&, letter_header &);
     void endproc(letter_header &);
  public:
-    qwkpack();
+    void refreshHeader(letter_header &);
+    bool supportsUtf8Area(int);
+    bool isUtf8Area(int);
+    bool toggleUtf8Area(int);
+    qwkpack(mmail *);
     ~qwkpack();
     area_header *getNextArea();
     letter_header *getNextLetter();
@@ -92,7 +115,7 @@ class qwkreply : public pktreply
     void repFileName();
     const char *repTemplate(bool);
  public:
-    qwkreply();
+    qwkreply(mmail *, specific_driver *);
     ~qwkreply();
     area_header *getNextArea();
     letter_header *getNextLetter();

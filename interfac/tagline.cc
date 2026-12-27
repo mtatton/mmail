@@ -3,7 +3,7 @@
  * tagline selection, editing
 
  Copyright 1996-1997 Kolossvary Tamas <thomas@vma.bme.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #include "interfac.h"
@@ -24,8 +24,12 @@ extern "C" int tnamecmp(const void *a, const void *b)
 
 tagline::tagline(const char *tag)
 {
-    if (tag)
-        strnzcpy(text, tag, TAGLINE_LENGTH);
+    memset(text, 0, sizeof text);
+    if (tag) {
+        size_t length = strlen(tag);
+        if (length > TAGLINE_LENGTH) length = TAGLINE_LENGTH;
+        memcpy(text, tag, length);
+    }
     killed = false;
     next = 0;
 }
@@ -46,7 +50,7 @@ TaglineWindow::~TaglineWindow()
 
 void TaglineWindow::MakeActive()
 {
-    int expmode = mm.res.getInt(ExpertMode);
+    int expmode = mm.resourceObject->getInt(ExpertMode);
     nodraw = false;
 
     list_max_y = LINES - (expmode ? 12 : 15);
@@ -209,7 +213,7 @@ void TaglineWindow::EnterTagline(const char *tag)
 
                 MakeChain();
             } else
-                ui.nonFatalError("Already in file");
+                ui->nonFatalError("Already in file");
         }
     }
     Move(KEY_END);
@@ -239,7 +243,7 @@ void TaglineWindow::EditTagline()
 
 void TaglineWindow::kill()
 {
-    if (ui.WarningWindow("Remove this tagline?")) {
+    if (ui->WarningWindow("Remove this tagline?")) {
         if (position)
             position--;
 
@@ -367,7 +371,7 @@ void TaglineWindow::Init()
     // Default taglines:
 #include "tagline.h"
 
-    tagname = mm.res.get(TaglineFile);
+    tagname = mm.resourceObject->get(TaglineFile);
 
     bool useDefault = !ReadFile();
 

@@ -3,7 +3,7 @@
  * miscellaneous routines (global)
 
  Copyright 1996-1997 Toth Istvan <stoty@vma.bme.hu>
- Copyright 1997-2020 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2017 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #ifndef MISC_H
@@ -24,9 +24,12 @@ void putblong(unsigned char *, unsigned long);
 struct tm *getdostime(unsigned long);
 unsigned long mkdostime(struct tm *);
 
-char *strnzcpy(char *, const char *, size_t);
-void cropesp(char *);
-void unspace(char *);
+// Whole seconds on a Gregorian calendar, independent of time_t range and TZ.
+// Missing zones compare as written; an unrecognized/invalid date returns 0.
+double messageDate(const char *);
+
+char *cropesp(char *);
+char *unspace(char *);
 char *strdupplus(const char *);
 char *strdupblank(const char *);
 char *fullpath(const char *, const char *);

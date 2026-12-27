@@ -9,8 +9,10 @@
 #ifndef RESOURCE_H
 #define RESOURCE_H
 
+#include "textcodec.h"
+
 enum {
-    UserName, InetAddr, QuoteHead, InetQuote, outCharset, noOfRaw
+    UserName, InetAddr, QuoteHead, InetQuote, outCharset, Utf8Conferences, Utf8Editor, noOfRaw
 };
 
 enum {
@@ -32,7 +34,7 @@ enum {
 #ifdef USE_SPAWNO
     swapOut,
 #endif
-    UseColors, Transparency, BackFill, ClockMode, noOfResources
+    UseColors, Transparency, BackFill, ClockMode, AnsiGraphics, AreaSort, noOfResources
 };
 
 class baseconfig
@@ -57,6 +59,7 @@ class resource : public baseconfig
 
     char *resourceData[noOfStrings];
     int resourceInt[noOfResources - noOfStrings];
+    bool preserveDrafts;
 
     void homeInit();
     void mmEachInit(int, const char *);
@@ -68,6 +71,8 @@ class resource : public baseconfig
     bool checkPath(const char *, bool);
     bool verifyPaths();
  public:
+    textcodec::ConferenceModes conferenceModes;
+    void retainDrafts() { preserveDrafts = true; }
     resource();
     ~resource();
     const char *get(int) const;

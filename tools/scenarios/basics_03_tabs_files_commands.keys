@@ -1,0 +1,78 @@
+# PLSQLWKS Basics 3: save a worksheet, use tabs and templates, and discover commands.
+# The generated videos/sql/scratch.sql file is removed after the recording is audited.
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 2
+
+type "-- Ctrl-S saves the current worksheet inside the workspace." 0.035
+key ENTER
+type "select 'saved worksheet' as source," 0.035
+key ENTER
+type "       2026 as edition" 0.035
+key ENTER
+type "from dual;" 0.035
+sleep 4
+key CTRL_S
+wait "Save as:"
+sleep 5
+key ENTER
+wait "Saved /mnt/d/dev/plsqlwks/videos/sql/scratch.sql"
+sleep 7
+
+key CTRL_T
+wait "New tab"
+sleep 4
+key F4
+wait "Template"
+type "SQL select" 0.08
+sleep 5
+key ENTER
+wait "Inserted SQL select template"
+sleep 6
+key F5
+wait "1 row(s)"
+sleep 6
+
+key CTRL_PAGE_UP
+sleep 1
+sleep 4
+key CTRL_PAGE_UP
+sleep 1
+sleep 5
+key CTRL_PAGE_DOWN
+sleep 1
+sleep 4
+key CTRL_PAGE_UP
+sleep 1
+sleep 4
+
+key F3
+wait "Open file"
+type "scratch" 0.08
+sleep 1
+sleep 5
+key ENTER
+wait "Switched to /mnt/d/dev/plsqlwks/videos/sql/scratch.sql"
+sleep 5
+key F5
+wait "1 row(s)"
+sleep 7
+
+key ALT_O
+wait "Commands"
+type "open file" 0.08
+sleep 1
+sleep 7
+key ESC
+wait "Command menu cancelled"
+sleep 5
+record_stop
+
+key CTRL_W
+sleep 1
+key CTRL_Q

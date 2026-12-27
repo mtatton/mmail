@@ -4,12 +4,16 @@ MultiMail compilation and installation procedure
 These instructions assume that you're compiling MultiMail from source. For
 precompiled binaries, see the README files that accompany them instead.
 
+This local UTF-8 version defaults to wide ncurses on Linux. Native Windows
+builds use wide PDCurses. See [UTF8.md](UTF8.md) for the verified Linux/WSL and
+MSVC Windows build commands and acceptance tests.
+
 1. Make sure any needed packages are installed --
     In addition to the MultiMail package itself, you'll also need InfoZip
     or PKZIP (and/or LHA, ARJ, etc.) to uncompress the packets and
     compress the replies. InfoZip is available from:
 
-    <http://infozip.sf.net/>
+    http://infozip.sf.net/
 
     (PKZIP is the default for DOS; InfoZip is the default for other
     platforms.) The programs should be installed somewhere in the PATH;
@@ -18,27 +22,28 @@ precompiled binaries, see the README files that accompany them instead.
     To compile MultiMail, you'll need curses -- either ncurses, SysV
     curses (e.g., Solaris curses), or PDCurses. You can get ncurses from:
 
-    <https://invisible-island.net/ncurses/>
+    http://invisible-island.net/ncurses/
 
     PDCurses is available at:
 
-    <https://pdcurses.org/>
+    http://pdcurses.org/
 
-    (If you're using Linux, you probably already have ncurses and
-    InfoZip.)
+    (If you're using Linux, odds are that you already have ncurses and
+    InfoZip.) Also, bear in mind that MultiMail needs the C++ standard
+    libraries, not just C.
 
-    If using PDCurses, MultiMail now requires version 3.6 or later.
+    If using PDCurses, MultiMail now requires version 3.1 or later.
 
     The 16-bit MS-DOS Turbo C++ port also uses Ralf Brown's SPAWNO
     library:
 
-    <https://www.cs.cmu.edu/afs/cs.cmu.edu/user/ralf/pub/WWW/files.html>
+    http://www.cs.cmu.edu/afs/cs.cmu.edu/user/ralf/pub/WWW/files.html
 
 2. Configure it (for compilation) --
-    Check the options and paths in the Makefile. If curses.h isn't in
-    the include path, change CURS_DIR as appropriate. You may also need
-    to change LIBS. These can be set on the command line, e.g. "make
-    CURS_DIR=/pdcurses".
+    Check the options and paths in the Makefile. If your curses header
+    file is not in /usr/include/curses.h, change CURS_INC and/or
+    CURS_DIR as appropriate. If the curses library is not in the linker's
+    search path, specify the directory in CURS_LIB.
 
 3. Compile MultiMail --
     At the base directory, type: `make`
@@ -55,10 +60,12 @@ precompiled binaries, see the README files that accompany them instead.
     to install the manual and binary under /usr/local
     (requires root access). (This doesn't work in DOS, OS/2 or Windows.)
 
-See the [man page](MANUAL.md) and [README.md] for more information.
+See the man page (mmail.1) and README for more information.
 
 This package includes some example color schemes, in the "colors"
-directory. To select one, use the "ColorFile" keyword in .mmailrc .
+directory. How or whether you install these is up to you. (If you want to
+use them, I suggest putting them in your "mmail" directory. To select one,
+alter the "ColorFile" keyword in .mmailrc to point to it.)
 
 
 Support for XCurses (PDCurses)
@@ -84,13 +91,13 @@ Compile notes: Windows, MS-DOS, and OS/2
 
 In the MultiMail source, separate makefiles are provided for these ports.
 
-    Makefile     - GCC (including DJGPP and MinGW)
     Makefile.bcc - Borland C++ (Windows, MS-DOS)
-    Makefile.vc  - Microsoft Visual C++ (Windows)
-    Makefile.wcc - Watcom (All platforms -- Windows by default)
+    Makefile.wat - Watcom (All platforms -- Windows by default)
+    Makefile.msv - Microsoft Visual C++ (Windows)
 
-Point to your installation of PDCurses and compile with, e.g.:
+Edit the appropriate makefile to point to your installation of PDCurses,
+and compile with, e.g.:
 
-    make -f Makefile.bcc CURS_DIR=/pdcurs38 SYS=DOS
+    make -f Makefile.bcc
 
 (Use "wmake" instead of "make" for Watcom; "nmake" for MSVC.)

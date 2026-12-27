@@ -1,0 +1,48 @@
+# PLSQLWKS Basics 1: inspect the workspace and run a first SQL query.
+# Consume connection output before recording so account details never enter the cast.
+record_start
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+sleep 2
+
+key F1
+wait "Help"
+sleep 7
+key CTRL_DOWN 4
+sleep 6
+key ESC
+wait "Editor focus"
+sleep 3
+
+type "-- The editor is above; query results appear below." 0.035
+key ENTER
+type "-- F5 runs the SQL statement under the cursor." 0.035
+key ENTER
+type "select 6 * 7 as answer," 0.035
+key ENTER
+type "       upper('plsqlwks') as tool_name" 0.035
+key ENTER
+type "from dual;" 0.035
+sleep 3
+key F5
+wait "1 row(s)"
+sleep 8
+
+key TAB
+wait "Results grid:"
+sleep 4
+key RIGHT
+sleep 5
+key TAB
+wait "Editor focus"
+sleep 5
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

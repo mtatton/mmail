@@ -4,17 +4,17 @@
 
  Copyright 1996 Kolossvary Tamas <thomas@tvnet.hu>
  Copyright 1997 John Zero <john@graphisoft.hu>
- Copyright 1997-2021 William McBrine <wmcbrine@gmail.com>
+ Copyright 1997-2018 William McBrine <wmcbrine@gmail.com>
  Distributed under the GNU General Public License, version 3 or later. */
 
 #ifndef INTERFACE_H
 #define INTERFACE_H
 
 #include "../mmail/mmail.h"
+#include "../mmail/msgmetadata.h"
+#include "../mmail/ans.h"
 
-#if defined(MM_WIDE) && !defined(_XOPEN_SOURCE_EXTENDED)
-# define _XOPEN_SOURCE_EXTENDED
-#endif
+letter_body *inspectionBody(bool);
 
 extern "C" {
 #include <curses.h>
@@ -36,7 +36,7 @@ extern "C" {
 */
 
 #ifdef SIGWINCH
-# if defined(NCURSES_VERSION_MAJOR) && (NCURSES_VERSION_MAJOR > 4)
+# if defined(NCURSES_VERSION_MAJOR) && (NCURSES_VERSION_MAJOR > 4) && !defined(NCURSES_SIGWINCH)
 #  define NCURSES_SIGWINCH
 # endif
 # ifndef KEY_RESIZE
@@ -108,13 +108,15 @@ extern "C" void sigwinchHandler(int);
 #define MM_ESC     27
 #define MM_F1      KEY_F(1)
 #define MM_F2      KEY_F(2)
+#define MM_F3      KEY_F(3)
+#define MM_F4      KEY_F(4)
 
 #ifdef USE_MOUSE
 # define MM_MOUSE  KEY_MOUSE
 #endif
 
 #ifdef MM_WIDE
-# define MM_BOARD  (WACS_BOARD)
+# define MM_BOARD  ((wchar_t) 0x2591)
 #else
 # define MM_BOARD  (ACS_BOARD)
 #endif
@@ -139,6 +141,7 @@ class Win
  protected:
     WINDOW *win;
     chtype *buffer, curratt;
+    bool utf8Mode;
  public:
     Win(int, int, int, chtype);
     Win(int, int, int, coltype);
@@ -150,10 +153,11 @@ class Win
     void put(int, int, char);
 #ifdef MM_WIDE
     void put(int, int, wchar_t);
-    void put(int, int, cchar_t *);
 #endif
     void put(int, int, const chtype *, int = 0);
     int put(int, int, const char *, int = -1);
+    void setUtf8(bool value) { utf8Mode = value; }
+    int putUtf8(int, int, const std::string &, int = -1);
     int attrib(chtype);
     int attrib(coltype);
     void horizline(int);
@@ -173,6 +177,18 @@ class Win
 #endif
 };
 
+// ANSI pairs are separate from the application's 0..63 UI palette.
+class AnsPalette
+{
+    std::map<int, std::pair<short, short> > saved;
+    bool blink;
+ public:
+    AnsPalette();
+    ~AnsPalette();
+    chtype attribute(const ans::Cell &);
+    void draw(Win *, const ans::Document &, int, int, int, int);
+};
+
 class ShadowedWin : public Win
 {
 #ifdef USE_SHADOWS
@@ -183,6 +199,7 @@ class ShadowedWin : public Win
     ~ShadowedWin();
     void touch();
     int getstring(int, int, char *, int, coltype, coltype);
+    int getUtf8String(int, int, char *, int, coltype, coltype);
 };
 
 class InfoWin : public ShadowedWin
@@ -197,6 +214,7 @@ class InfoWin : public ShadowedWin
     void irefresh();
     void touch();
     void oneline(int, chtype);
+    void setTextUtf8(bool value) { setUtf8(value); info->setUtf8(value); }
     void iscrl(int);
 
 #ifdef USE_MOUSE
@@ -437,7 +455,8 @@ class AreaListWindow : public ListWindow
 
 class LetterListWindow : public ListWindow
 {
-    char format[50], *topline;
+    char *topline;
+    int fromWidth, toWidth, subjectWidth;
 
     int NumOfItems();
     void oneLine(int);
@@ -468,21 +487,31 @@ class LetterWindow
         const char *text;
         unsigned length;
         lineattr attr;
+        bool owned;
 
         Line();
-        void end_line(bool, bool &, bool &);
+        ~Line();
         void out(FILE *);
     };
 
     Win *headbar, *header, *text, *statbar;
     Line **linelist;
+    letter_body *displayBody;
     char tagline1[TAGLINE_LENGTH + 1], *To;
     int letter_in_chain;  //-1 = no letter in chain
     int position;         //which row is the first in the text window
     int NumOfLines;
     int y;                //height of the window, set by MakeActive
     int beepPers;
-    bool rot13, hidden, lynxNav;
+    bool rot13, hidden;
+    size_t metadataCount;
+    bool utf8Draft;
+    ans::Document artwork;
+    AnsPalette *artPalette;
+    int artOffset;
+    std::map<std::string, bool> ansiOverrides;
+    bool MakeAnsiChain();
+    std::string ansiKey() const;
     net_address NM;
     time_t lasttime;
 
@@ -505,7 +534,8 @@ class LetterWindow
     void GetTagline();
     bool Previous();
     void NextDown();
-    void MakeChain(int, bool = false);
+    void MakeChain(int, bool = false, bool = false, bool = true);
+    void MakeUtf8Chain(int, bool);
     void MakeChainFixPos();
     void DrawFlags();
     void UpdateHeader();
@@ -522,6 +552,14 @@ class LetterWindow
     void Delete();
     bool Next();
     void Draw(bool = false);
+    void encodingChanged() { DestroyChain(); }
+    bool extraLines() const { return hidden; }
+    void toggleExtraLines() { hidden = !hidden; }
+    void metadataRead(const std::vector<msgmetadata::Line> &);
+    std::string metadataStatus() const;
+    bool ansiEnabled() const;
+    std::string ansiStatus() const;
+    void toggleAnsi();
     void ReDraw();
     bool Save(int);
     void EnterLetter(int, char);
@@ -557,20 +595,30 @@ class StringFile
 {
     FILE *afile;
     file_header *fromFile;
-    letter_body *msgBody, *msgBodyFirst;
-    const unsigned char *srcStr, *curpos;
+    std::vector<msgmetadata::Line> messageLines;
+    std::string messageText;
+    std::vector<bool> messageHidden;
+    size_t messageOffset;
+    bool lastHidden;
  public:
     void init(file_header *);
     void init(letter_body *);
     void close();
     unsigned char nextchar();
     void backup(int);
-    void reset();
+    void reset(bool = true);
     bool anyleft();
+    bool isMetadata() const { return lastHidden; }
 };
 
 class AnsiWindow
 {
+    bool unicodeView, messageSource;
+    bool moduleView, forceLegacy;
+    ans::Document artwork;
+    AnsPalette *artPalette;
+    int artOffset;
+    void MakeUnicodeChain();
     class AnsiLine
     {
      private:
@@ -588,8 +636,8 @@ class AnsiWindow
 
         AnsiLine(AnsiLine * = 0);
         ~AnsiLine();
-        int unpack(chtype *);
-        void pack(chtype *, size_t);
+        int unpack(chtype *, int);
+        void pack(const chtype *, int, int);
         void show(Win *, int);
         void unpacktext(char *);
         void remapzero(chtype newatt);
@@ -598,7 +646,7 @@ class AnsiWindow
     static const int ansi_colortable[], pc_colortable[];
     bool colorsused[64];
     char escparm[256];  //temp copy of ESC sequence parameters
-    const char *title;
+    std::string title;
     StringFile source;
     Win *header, *text, *statbar, *animtext;
     AnsiLine *head, *curr, **linelist;
@@ -618,7 +666,7 @@ class AnsiWindow
 #endif
     chtype *chtmp, attrib;  //current attribute
     bool isLatin, avtparse, bsvparse, isbsv;
-    int atparse, pipeparse, synparse;
+    int atparse;
 
     void oneLine(int);
     void lineCount();
@@ -630,8 +678,6 @@ class AnsiWindow
     void colorset();
     void pc_colorset(unsigned char);
     void athandle();
-    void pipehandle();
-    void synhandle();
     void cpylow();
     void cpyhigh();
     void cpxhigh();
@@ -649,6 +695,8 @@ class AnsiWindow
     void Save();
  public:
     void Init();
+    bool hasConference() const { return messageSource; }
+    void refreshEncoding();
     void set(letter_body *, const char *, bool);
     void set(file_header *, const char *, bool);
     void MakeActive();
@@ -661,6 +709,7 @@ class AnsiWindow
 
 class Interface
 {
+    TerminalState terminalState;
 #ifdef USE_SHELL
     Shell shell;
 #endif
@@ -699,6 +748,8 @@ class Interface
     void searchNext();
     void searchSet();
     void KeyHandle();
+    int chooseUtf8Conference(const std::vector<int> &);
+    void toggleConferenceUtf8();
  public:
     ColorClass colorlist;
     AreaListWindow areas;
@@ -706,17 +757,17 @@ class Interface
     LetterWindow letterwindow;
     TaglineWindow taglines;
     AnsiWindow ansiwindow;
-    bool on;
 
+    Interface();
+    ~Interface();
     void init();
     void main();
-    void close();
     int WarningWindow(const char *, const char ** = 0, int = 2);
     int savePrompt(const char *, char *);
     void nonFatalError(const char *);
     void ReportWindow(const char *);
     void changestate(statetype);
-    void redraw();
+    void redraw(bool = false);
     bool select();
     bool back();   //returns true if we have to quit
     statetype active();
@@ -736,7 +787,8 @@ class Interface
     bool fromCommandLine(const char *);
 };
 
-extern Interface ui;
+extern mmail mm;
+extern Interface *ui;
 extern time_t starttime;
 
 #ifdef USE_MOUSE

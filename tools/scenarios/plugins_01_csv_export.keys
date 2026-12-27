@@ -1,0 +1,62 @@
+# PLSQLWKS Plug-ins 1: install and use the CSV result export plug-in.
+# Consume connection output before recording so account details never enter the cast.
+wait "Connecting to Oracle"
+wait "ed as"
+key F1
+wait "RESULTS | db connected | tx manual | read-only"
+key ESC
+wait "Editor focus"
+record_start
+sleep 3
+
+type "-- Install: python3 -m plsqlwks plugin install plugins/packages/csv-export-1.0.0.plwgn" 0.025
+key ENTER
+sleep 12
+type "-- New plug-ins are enabled by default; restart PLSQLWKS after installation." 0.025
+key ENTER
+sleep 10
+type "-- Run a read-only query, then export its loaded rows." 0.025
+key ENTER
+type "select level as item_no," 0.025
+key ENTER
+type "       'Item ' || to_char(level, 'FM00') as item_label," 0.025
+key ENTER
+type "       level * level as square" 0.025
+key ENTER
+type "from dual" 0.025
+key ENTER
+type "connect by level <= 5;" 0.025
+sleep 12
+
+key F5
+wait "5 row(s)"
+sleep 15
+key TAB
+wait "Results grid:"
+sleep 12
+
+key ALT_O
+wait "Commands"
+type "Export result to CSV" 0.05
+wait "Export result to CSV"
+sleep 10
+key ENTER
+wait "Export rows"
+wait "Loaded rows only (default)"
+sleep 14
+key ENTER
+wait "Export result to CSV"
+sleep 12
+key BACKSPACE 40
+type "csv_export_demo.csv" 0.08
+wait "csv_export_demo.csv"
+sleep 10
+key ENTER
+wait "Exported 5 loaded row(s) to csv_export_demo.csv"
+sleep 30
+record_stop
+
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

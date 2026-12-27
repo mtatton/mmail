@@ -1,12 +1,11 @@
-Copyright Licensing
-===================
-
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU General Public License as published by the
 Free Software Foundation, either version 3 of the License, or (at your
 option) any later version.
 
 The file bluewave.h is under a different license:
+
+--- begin extract
 
         The Blue  Wave Offline  Mail System  File  Structures  (hereafter
         known as "structures" or "the structures") were created by George
@@ -34,6 +33,8 @@ The file bluewave.h is under a different license:
         describe the application as a "Blue Wave compatible" offline mail
         application (i.e.  "FooBar: The Blue Wave-Compatible Offline Mail
         Door for Widget BBS").
+
+--- end extract
 
 The GPL, below, is copyrighted by the Free Software Foundation, but the
 instance of code that it refers to (the MultiMail packet reader) is

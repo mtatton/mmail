@@ -1,0 +1,29 @@
+# Lesson 1: run the Quickstart connection query and inspect its result.
+wait "Connecting to Oracle"
+wait "connected | tx manual | read-only"
+sleep 1.5
+type "select"
+key ENTER
+type "    sys_context('USERENV', 'SESSION_USER') as session_user,"
+key ENTER
+type "    sys_context('USERENV', 'DB_NAME') as database_name,"
+key ENTER
+type "    to_char(systimestamp, 'YYYY-MM-DD HH24:MI:SS TZH:TZM') as database_time"
+key ENTER
+type "from dual;"
+sleep 1
+key F5
+wait "1 row(s)"
+sleep 2
+key TAB
+sleep 1
+key RIGHT
+sleep 0.75
+key RIGHT
+sleep 1.5
+key TAB
+sleep 1
+key CTRL_Q
+wait "Save changes to untitled.sql? y/n/c"
+text "n"
+key ENTER

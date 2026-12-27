@@ -2,13 +2,13 @@
 #define STR(x) STRingize(x)
 
 #define MM_MAJOR 0
-#define MM_MINOR 52
-#define MM_YEAR "2021"
+#define MM_MINOR 51
+#define MM_PATCH 1
 
 #define MM_NAME "MultiMail"
-#define MM_SNAME "MMail"
-#define MM_VERNUM STR(MM_MAJOR) "." STR(MM_MINOR)
-#define MM_TOPHEADER MM_NAME "/%.16s v" MM_VERNUM
+#define MM_VERNUM STR(MM_MAJOR) "." STR(MM_MINOR) "." STR(MM_PATCH)
+#define MM_DISPLAY_NAME MM_NAME " " MM_VERNUM "-utf8"
+#define MM_TOPHEADER MM_DISPLAY_NAME
 
 #define USE_SHADOWS     // "Shadowed" windows
 #define VANITY_PLATE    // Author info -- undefine for longer packet list

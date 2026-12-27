@@ -1,6 +1,6 @@
 /*
  * MultiMail offline mail reader
- * conversion tables ISO 8859-1 <-> IBM codepage 437
+ * character conversion tables ISO 8859-1 <-> IBM codepage 437
 
  Copyright 1997 Peter Krefting <peter@softwolves.pp.se>,
                 Toth Istvan <stoty@vma.bme.hu>
