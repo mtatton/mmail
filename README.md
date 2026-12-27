@@ -22,7 +22,9 @@ their latest message, with REPLY and personal collections grouped at the top.
 **Home** selects the first visible row and **End** the last visible row.
 Inside an open message, End still scrolls to the bottom of its text.
 In the normal message reader, **Left/Right** open the previous/next visible
-message and stop at either end of the list. **Esc** returns to the message list.
+message. Left on the first message or Right on the last returns to the message
+list with that message selected, as does **Esc**. In a single-message list,
+either arrow returns to the list.
 These reader keys work with either `UseLynxNav` setting, including automatic
 ANSI graphics. The dedicated **V** viewer keeps its existing navigation.
 The defaults are `AreaMode: All`, `LetterMode: All`, `AreaSort: Latest`, and

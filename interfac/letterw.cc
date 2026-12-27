@@ -1234,6 +1234,8 @@ void LetterWindow::KeyHandle(int key)
     case MM_RIGHT:
         if (mm.letterList->getActive() + 1 < mm.letterList->noOfActive())
             Next();
+        else
+            ui->back();
         break;
     case MM_PLUS:
         Next();
@@ -1241,6 +1243,8 @@ void LetterWindow::KeyHandle(int key)
     case MM_LEFT:
         if (mm.letterList->getActive() > 0)
             Previous();
+        else
+            ui->back();
         break;
     case MM_MINUS:
         Previous();

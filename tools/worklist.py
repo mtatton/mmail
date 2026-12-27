@@ -72,6 +72,9 @@ STEPS = (
     ("reader_keys", "Bounded previous/next arrows and Esc back in normal message reader", ("navigation_delivery",)),
     ("reader_keys_validation", "Linux/Windows UTF-8 and automatic ANSI reader key regressions", ("reader_keys",)),
     ("reader_keys_delivery", "Reader help, source index, verified builds and installed copies", ("reader_keys_validation",)),
+    ("reader_boundary", "Return to the message list at either reader boundary", ("reader_keys_delivery",)),
+    ("reader_boundary_validation", "Verify boundary returns, selection and filters on Linux/Windows", ("reader_boundary",)),
+    ("reader_boundary_delivery", "Install verified boundary change and sync GitHub checkout", ("reader_boundary_validation",)),
 )
 STATUSES = ("pending", "in_progress", "blocked", "completed")
 
