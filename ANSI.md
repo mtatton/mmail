@@ -51,7 +51,7 @@ and pyans are not runtime requirements for MultiMail.
 
 ## Reproducing BBS_ADS acceptance
 
-`INFOLINE.qwk` conference 107 contains 6,567 BBS_ADS messages, 3,521 with ANSI
+`bbs.qwk` conference 107 contains 6,567 BBS_ADS messages, 3,521 with ANSI
 escapes and 248 distinct ANSI bodies. The original archive is a read-only input;
 tests build isolated packets. Run from the project root:
 
