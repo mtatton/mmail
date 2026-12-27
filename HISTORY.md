@@ -1,6 +1,10 @@
 Revision History
 ================
 
+## 0.51.1 - 2026/01/01:
+
+- Added utf8 support and changed navigation
+
 ## 0.51 - 2018/04/01:
 
 It is risen. No fooling.

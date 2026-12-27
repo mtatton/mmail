@@ -2,7 +2,7 @@ MultiMail 0.51.1-utf8
 ====================
 
 What's New in version 0.51.1-utf8?
----------------------------
+----------------------------------
 
 This local version adds optional UTF-8 QWK conferences for Linux and Windows.
 ANSI conference messages now display graphics automatically. **F4** switches
